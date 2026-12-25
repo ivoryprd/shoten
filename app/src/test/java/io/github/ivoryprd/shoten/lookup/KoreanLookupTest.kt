@@ -38,6 +38,8 @@ class KoreanLookupTest {
         add("용", "", 0, "用", tags = "Affix")
         add("학", "", 0, "學", tags = "Affix")
         add("어린이", "n", 3)
+        add("간", "n", 1, "肝")
+        add("가다", "v", 3)
         add("고속도로", "", -1, gloss = """["고속 도로",["붙여쓰기"]]""")
         term("가라오께", "", null, "", "", 0, """[["가라오케",["이형태"]]]""", sequence++, "")
         add("가라오케", "n", 1)
@@ -74,6 +76,13 @@ class KoreanLookupTest {
         assertTrue(words("|나는").containsAll(listOf("나다", "날다")))
         // The noun 먹 (an ink stick) takes no verb endings.
         assertEquals(listOf("먹다"), words("|먹었어요"))
+    }
+
+    @Test
+    fun headwordsByThemselvesComeFirst() {
+        // In a sentence it's the common verb that is likelier, but not if it is all there is.
+        assertEquals(listOf("가다", "간"), words("집에 |간 사람").take(2))
+        assertEquals(listOf("간", "가다"), words("|간").take(2))
     }
 
     @Test

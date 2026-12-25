@@ -65,7 +65,7 @@ val Language.ownName: Int
     }
 
 /** Makes the button show that it opens a menu (see [showLanguageMenu]). */
-@SuppressLint("UseCompatTextViewDrawableApis") // No AppCompat here.
+@SuppressLint("UseCompatTextViewDrawableApis", "UseCompatLoadingForDrawables") // No AppCompat here.
 fun TextView.setMenuArrow() {
     val size = (18 * resources.displayMetrics.density).toInt()
     val arrow = context.getDrawable(R.drawable.ic_expand_more)?.mutate()?.apply {

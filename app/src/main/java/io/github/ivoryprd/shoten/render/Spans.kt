@@ -2,6 +2,7 @@ package io.github.ivoryprd.shoten.render
 
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.Layout
@@ -229,6 +230,39 @@ class SpaceBelowSpan(var space: Int) : LineHeightSpan {
             fm.descent += space
             fm.bottom += space
         }
+    }
+}
+
+/** The arrow before the summary of a section that can be folded away: to the right, or down where it is open ([turn] 1). */
+class FoldArrowSpan(private val color: Int) : ReplacementSpan() {
+    var turn = 0f
+    private val path = Path()
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+        if (fm != null) paint.getFontMetricsInt(fm)
+        return ceil(paint.textSize).toInt()
+    }
+
+    override fun draw(canvas: Canvas, text: CharSequence, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {
+        val size = paint.textSize
+        val arm = 0.22f * size
+        val cx = x + 0.36f * size
+        val cy = y + (paint.ascent() + paint.descent()) / 2
+        path.rewind()
+        path.moveTo(cx - arm / 2, cy - arm)
+        path.lineTo(cx + arm / 2, cy)
+        path.lineTo(cx - arm / 2, cy + arm)
+        stroke.color = color
+        stroke.strokeWidth = 0.11f * size
+        canvas.save()
+        canvas.rotate(90f * turn, cx, cy)
+        canvas.drawPath(path, stroke)
+        canvas.restore()
     }
 }
 

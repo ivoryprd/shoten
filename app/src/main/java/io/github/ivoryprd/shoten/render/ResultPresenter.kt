@@ -62,6 +62,8 @@ class ResultPresenter(private val theme: RenderTheme, private val prefs: Prefs, 
         }
         val header = SpannableStringBuilder()
         var subtitle: CharSequence? = null
+        // The hanja shown with a Korean headword, all that its entries give.
+        var hanja: String? = null
         if (chinese) {
             header.append(g.expression)
             if (g.alt != null && g.alt != g.expression) {
@@ -72,7 +74,7 @@ class ResultPresenter(private val theme: RenderTheme, private val prefs: Prefs, 
             }
             subtitle = pinyin(g.reading, g.entries.first().row.dictionary.readingFormat == "pinyin-numbered")
         } else if (korean) {
-            koreanHeader(header, g, kanjiLinks)
+            hanja = koreanHeader(header, g, kanjiLinks)
         } else {
             for (segment in Furigana.distribute(g.expression, g.reading)) {
                 val s = header.length
@@ -97,7 +99,7 @@ class ResultPresenter(private val theme: RenderTheme, private val prefs: Prefs, 
                 val info = row.dictionary.tag(name)
                 chip(tags, DictionaryDb.normalizeTagName(name), tagColor(info?.category))
             }
-            RenderedEntry(displayTitle(row.dictionary.title), if (tags.isEmpty()) null else tags, glossary.render(row))
+            RenderedEntry(displayTitle(row.dictionary.title), if (tags.isEmpty()) null else tags, glossary.render(row, hanja))
         }
 
         return RenderedGroup(header, subtitle, g.expression, reasons, badges(g), entries, locale)
@@ -105,9 +107,10 @@ class ResultPresenter(private val theme: RenderTheme, private val prefs: Prefs, 
 
     /**
      * The word with the hanja of each syllable above it, as furigana is above kanji; a tap on the
-     * syllable opens its hanja. A word written in hanja has its reading above it instead.
+     * syllable opens its hanja. A word written in hanja has its reading above it instead. Returns
+     * the hanja shown, as an entry would give them (空港버스: the "bus" of 空港bus isn't).
      */
-    private fun koreanHeader(header: SpannableStringBuilder, g: TermGroup, links: Boolean) {
+    private fun koreanHeader(header: SpannableStringBuilder, g: TermGroup, links: Boolean): String? {
         val written = Cjk.containsHan(g.expression)
         val segments = when {
             written -> Hanja.distribute(g.reading, g.expression)?.map { if (it.ruby != null) FuriganaSegment(it.ruby, it.text) else it }
@@ -125,7 +128,7 @@ class ResultPresenter(private val theme: RenderTheme, private val prefs: Prefs, 
                 header.setSpan(RelativeSizeSpan(0.8f), s, header.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             if (links) linkKanji(header, 0)
-            return
+            return if (written) g.expression else g.alt
         }
         for (segment in segments) {
             val s = header.length
@@ -136,6 +139,7 @@ class ResultPresenter(private val theme: RenderTheme, private val prefs: Prefs, 
             val character = if (written) segment.text else ruby
             header.setSpan(ActionSpan(null, false) { this.links.onLookupKanji(character) }, s, header.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
+        return if (written) g.expression else segments.joinToString("") { it.ruby ?: it.text }
     }
 
     /** Makes the kanji in [text] from [from] on open their entries. */

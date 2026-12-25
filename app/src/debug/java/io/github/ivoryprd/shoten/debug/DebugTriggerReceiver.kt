@@ -330,8 +330,12 @@ class DebugTriggerReceiver : BroadcastReceiver() {
         val instance = global.getMethod("getInstance").invoke(null)
         val views = (global.getDeclaredField("mViews").apply { isAccessible = true }.get(instance) as List<*>)
             .filterIsInstance<View>()
-            // Windows of higher types (such as the assistant's) are above application windows.
-            .sortedBy { (it.layoutParams as? WindowManager.LayoutParams)?.type ?: 0 }
+            // Windows of higher types (such as the assistant's) are above application windows, and
+            // menus above the window they belong to.
+            .sortedBy {
+                val type = (it.layoutParams as? WindowManager.LayoutParams)?.type ?: 0
+                if (type in WindowManager.LayoutParams.FIRST_SUB_WINDOW..WindowManager.LayoutParams.LAST_SUB_WINDOW) Int.MAX_VALUE else type
+            }
         val size = Point()
         @Suppress("DEPRECATION")
         context.getSystemService(WindowManager::class.java).defaultDisplay.getRealSize(size)

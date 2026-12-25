@@ -9,6 +9,8 @@ import android.text.TextPaint
 import android.text.style.AlignmentSpan
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
+import android.text.style.LeadingMarginSpan
+import android.text.style.LineHeightSpan
 import android.text.style.LocaleSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.ReplacementSpan
@@ -42,13 +44,23 @@ class RenderTheme(
 
 /** A rendered piece of a glossary. */
 sealed class GlossBlock {
-    class Text(val text: CharSequence) : GlossBlock()
+    /** Text, with [spaceBelow] pixels more below it than between lines. */
+    class Text(val text: CharSequence, val spaceBelow: Int = 0) : GlossBlock()
 
     class Table(val rows: List<List<Cell>>) : GlossBlock() {
         class Cell(val text: CharSequence, val header: Boolean, val colSpan: Int)
     }
 
     class Image(val dictionary: DictionaryRef, val path: String, val widthDp: Float?, val heightDp: Float?, val description: String?) : GlossBlock()
+
+    /**
+     * A section folded away until its [summary] is tapped, which begins with a [FoldArrowSpan]
+     * (examples of KRDICT and Wiktionary: HTML's details).
+     */
+    class Fold(val summary: CharSequence, val spaceBelow: Int, var isOpen: Boolean, render: () -> List<GlossBlock>) : GlossBlock() {
+        /** Rendered when it is first opened: there can be dozens of examples for each sense. */
+        val content: List<GlossBlock> by lazy(LazyThreadSafetyMode.NONE, render)
+    }
 }
 
 /** What happens when links in rendered content are tapped. */
@@ -68,11 +80,11 @@ interface LinkHandler {
  */
 class GlossaryRenderer(private val theme: RenderTheme, private val links: LinkHandler) {
     private val styleCache = HashMap<String, StyleSheet>()
-    private val markerPaint = TextPaint().apply { textSize = theme.textSize }
 
-    fun render(row: TermRow): List<GlossBlock> {
+    /** The glossary of [row]; what repeats [shown], the hanja that its headword is shown with, is left out. */
+    fun render(row: TermRow, shown: String? = null): List<GlossBlock> {
         val styles = styleCache.getOrPut(row.dictionary.id) { StyleSheet.parse(row.dictionary.styles.orEmpty() + HOUSE_STYLES) }
-        val ctx = Context(row.dictionary, styles)
+        val ctx = Context(row.dictionary, styles, shown, theme.textColor)
         val items = row.glossary
         val hasStructured = items.any { (it as? Map<*, *>)?.get("type") == "structured-content" }
         val numbered = items.count { it is String || (it as? Map<*, *>)?.get("type") == "text" } > 1
@@ -96,9 +108,27 @@ class GlossaryRenderer(private val theme: RenderTheme, private val links: LinkHa
         return ctx.blocks
     }
 
-    private inner class Context(val dictionary: DictionaryRef, val styles: StyleSheet) {
+    /** A section folded away, marked in the text at its summary: [content] renders it, given what encloses it. */
+    private class FoldMark(val open: Boolean, val content: (List<Enclosing>) -> List<GlossBlock>)
+
+    private class Enclosing(val span: Any, val flags: Int)
+
+    /**
+     * What is being rendered. [color] is the text's color where nothing sets it; [folded] is
+     * whether it is a section folded away; [around] gives each finished text the styles of what
+     * encloses all of it.
+     */
+    private inner class Context(
+        val dictionary: DictionaryRef,
+        val styles: StyleSheet,
+        val shown: String?,
+        private var color: Int,
+        private val folded: Boolean = false,
+        private val around: Context.() -> Unit = {},
+    ) {
         val blocks = ArrayList<GlossBlock>()
         var sb = SpannableStringBuilder()
+        private val markerPaint by lazy(LazyThreadSafetyMode.NONE) { TextPaint().apply { textSize = theme.textSize } }
         private val pinyin = dictionary.readingFormat == "pinyin-numbered"
 
         /** Open lists: whether ordered, the inherited list-style-type, and the item counter. */
@@ -109,11 +139,59 @@ class GlossaryRenderer(private val theme: RenderTheme, private val links: LinkHa
         private val lists = ArrayList<ListState>()
         private var inCell = 0
 
+        /** Whether the text is that of an entry's related words, which open their entries. */
+        private var related = false
+
         fun flush() {
-            trimTrailingNewlines(sb)
-            if (sb.isNotEmpty()) blocks.add(GlossBlock.Text(sb))
+            if (sb.isEmpty()) return
+            around()
+            split(sb)
             sb = SpannableStringBuilder()
         }
+
+        /** Adds [text] to the blocks: the summaries of the sections folded away in it, and what is between them. */
+        private fun split(text: SpannableStringBuilder) {
+            var at = 0
+            for (fold in text.getSpans(0, text.length, FoldMark::class.java).sortedBy { text.getSpanStart(it) }) {
+                val start = text.getSpanStart(fold)
+                val end = text.getSpanEnd(fold)
+                addPart(text, at, start)
+                val enclosing = text.getSpans(start, end, Any::class.java).filter {
+                    it !== fold && it !is ReplacementSpan && it !is LineHeightSpan && text.getSpanStart(it) <= start && text.getSpanEnd(it) >= end
+                }.map { Enclosing(if (it is LeadingMarginSpan) continued(it) else it, text.getSpanFlags(it)) }
+                val summary = part(text, start, end)
+                blocks.add(GlossBlock.Fold(summary.text, summary.spaceBelow, fold.open) { fold.content(enclosing) })
+                at = end
+            }
+            addPart(text, at, text.length)
+        }
+
+        private fun addPart(text: SpannableStringBuilder, from: Int, to: Int) {
+            if (to <= from) return
+            val part = part(text, from, to)
+            if (part.text.isNotEmpty()) blocks.add(part)
+        }
+
+        /** The part of [text] from [from] to [to] without the line break at its end; list items that began before it go on. */
+        private fun part(text: SpannableStringBuilder, from: Int, to: Int): GlossBlock.Text {
+            val whole = from == 0 && to == text.length
+            val part = if (whole) text else SpannableStringBuilder(text, from, to)
+            if (!whole) for (span in part.getSpans(0, part.length, LeadingMarginSpan::class.java)) {
+                if (text.getSpanStart(span) >= from) continue
+                val start = part.getSpanStart(span)
+                val end = part.getSpanEnd(span)
+                val flags = part.getSpanFlags(span)
+                part.removeSpan(span)
+                part.setSpan(continued(span), start, end, flags)
+            }
+            val space = if (whole) 0 else part.getSpans(part.length - 1, part.length, SpaceBelowSpan::class.java).maxOfOrNull { it.space } ?: 0
+            trimTrailingNewlines(part)
+            return GlossBlock.Text(part, space)
+        }
+
+        /** The margin of a list item in what follows its first part: without its marker. */
+        private fun continued(span: LeadingMarginSpan): LeadingMarginSpan =
+            if (span is MarkerSpan || span is NumberMarkerSpan) LeadingMarginSpan.Standard(span.getLeadingMargin(false)) else span
 
         fun ensureParagraph() {
             if (sb.isNotEmpty() && sb[sb.length - 1] != '\n') sb.append('\n')
@@ -185,7 +263,7 @@ class GlossaryRenderer(private val theme: RenderTheme, private val links: LinkHa
             if (depth > MAX_DEPTH) return
             when (node) {
                 null -> Unit
-                is String -> sb.append(node)
+                is String -> if (related) relatedWords(node) else sb.append(node)
                 is List<*> -> node.forEach { node(it, depth + 1) }
                 is Map<*, *> -> element(node, depth)
                 else -> sb.append(node.toString())
@@ -202,8 +280,12 @@ class GlossaryRenderer(private val theme: RenderTheme, private val links: LinkHa
             val style = HashMap(styles.compute(tag, attributes))
             (e["style"] as? Map<*, *>)?.forEach { (k, v) -> if (k is String && v != null) style[cssName(k)] = v.toString() }
             if (style["display"]?.trim() == "none") return
+            val kind = attributes["data-sc-class"]
+            // KRDICT's entries begin with the word's hanja; those are over the headword already.
+            if (kind == "origin" && shown != null && plainText(e["content"]).trim() == shown) return
 
             when (tag) {
+                "details" -> if (inCell == 0) { details(e, style, depth); return }
                 "br" -> { sb.append('\n'); return }
                 "rp" -> return
                 "rt" -> return
@@ -235,10 +317,17 @@ class GlossaryRenderer(private val theme: RenderTheme, private val links: LinkHa
                 }
             }
             if (isList) lists.add(ListState(tag == "ol", style["list-style-type"]?.trim(), content))
+            val inherited = color
+            val foreground = foreground(style)
+            val wasRelated = related
+            color = foreground ?: inherited
+            related = kind == "rel" || related && kind == null
             try {
                 if (isList && isInlineList(e, content)) inlineList(e, depth) else node(e["content"], depth + 1)
             } finally {
                 if (isList) lists.removeAt(lists.size - 1)
+                color = inherited
+                related = wasRelated
             }
             if (block) ensureParagraph()
             val end = sb.length
@@ -256,9 +345,10 @@ class GlossaryRenderer(private val theme: RenderTheme, private val links: LinkHa
                 }
             }
             if (block && tag != "li" && hasBorderBox(style)) {
-                val color = CssColors.parse(style["border-color"] ?: style["border-left-color"])?.takeIf { Color.alpha(it) > 0 }
+                val bar = CssColors.parse(style["border-color"] ?: style["border-left-color"], color)?.takeIf { Color.alpha(it) > 0 }
+                    ?: CssColors.find(style["border-left"], color)?.takeIf { Color.alpha(it) > 0 }
                     ?: withAlpha(theme.mutedColor, 0.45f)
-                nestedSpan(BarSpan(color, theme.dp(2.5f).toInt(), theme.dp(10f).toInt()), start, end, depth)
+                nestedSpan(BarSpan(bar, theme.dp(2.5f).toInt(), theme.dp(10f).toInt()), start, end, depth)
             }
             if (block) {
                 spaceAt(start, spaceBefore)
@@ -270,18 +360,83 @@ class GlossaryRenderer(private val theme: RenderTheme, private val links: LinkHa
                     "center" -> sb.setSpan(AlignmentSpan.Standard(Layout.Alignment.ALIGN_CENTER), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
             }
-            (e["lang"] as? String)?.let { lang ->
-                runCatching { Locale.forLanguageTag(lang) }.getOrNull()?.let {
-                    sb.setSpan(LocaleSpan(it), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                }
-            }
-            applyCharacterStyle(style, start, end, block, e["title"] as? String, content, depth)
+            language(e, start, end)
+            applyCharacterStyle(style, foreground, start, end, block, e["title"] as? String, content, depth)
             if (inlineMargins && cssLength(style["margin-right"]) > 0) sb.append(' ')
+        }
+
+        private fun language(e: Map<*, *>, start: Int, end: Int) {
+            val lang = e["lang"] as? String ?: return
+            val locale = runCatching { Locale.forLanguageTag(lang) }.getOrNull() ?: return
+            sb.setSpan(LocaleSpan(locale), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+
+        private fun foreground(style: Map<String, String>): Int? = CssColors.parse(style["color"], color)?.takeIf { Color.alpha(it) > 0 }
+
+        /** A section folded away: its summary with an arrow, and the rest of it for when that is tapped. */
+        private fun details(e: Map<*, *>, style: Map<String, String>, depth: Int) {
+            ensureParagraph()
+            val nodes = children(e["content"])
+            val summary = nodes.firstOrNull { ((it as? Map<*, *>)?.get("tag") as? String)?.lowercase() == "summary" } as? Map<*, *>
+            val rest = nodes.filter { it !== summary }
+            val foreground = foreground(style)
+            val inherited = color
+            color = foreground ?: inherited
+            val inside = color
+            val start = sb.length
+            sb.append(ARROW)
+            sb.setSpan(FoldArrowSpan(theme.mutedColor), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            val label = sb.length
+            node(summary?.get("content"), depth + 2)
+            // (A block in it begins and ends a line.)
+            while (sb.length > label && sb[label] == '\n') sb.delete(label, label + 1)
+            while (sb.length > label && sb[sb.length - 1] == '\n') sb.delete(sb.length - 1, sb.length)
+            if (sb.length == label) sb.append('…')
+            val end = sb.length
+            nestedSpan(ForegroundColorSpan(theme.mutedColor), start, end, depth)
+            if (summary != null) {
+                val own = styles.compute("summary", attributesOf("summary", summary))
+                applyCharacterStyle(own, foreground(own), start, end, true, null, null, depth + 1)
+            }
+            color = inherited
+            applyCharacterStyle(style, foreground, start, end, true, null, null, depth)
+            // (The line break isn't the summary's, but what encloses the section goes on past it.)
+            sb.append('\n')
+            sb.setSpan(
+                FoldMark(e["open"] == true) { enclosing ->
+                    val section = Context(dictionary, styles, shown, inside, folded = true) {
+                        for (outer in enclosing) sb.setSpan(outer.span, 0, sb.length, outer.flags)
+                        language(e, 0, sb.length)
+                        applyCharacterStyle(style, foreground, 0, sb.length, true, null, null, depth)
+                    }
+                    section.node(rest, depth + 1)
+                    section.flush()
+                    section.blocks
+                },
+                start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            spaceAt(start, cssLength(style["margin-top"]))
+            spaceAt(sb.length, cssLength(style["margin-bottom"]))
+        }
+
+        /** Related words, separated by commas: a tap on one opens its entry. */
+        private fun relatedWords(text: String) {
+            var at = 0
+            for (m in KOREAN_WORD.findAll(text)) {
+                sb.append(text, at, m.range.first)
+                val start = sb.length
+                sb.append(m.value)
+                val word = m.groupValues[1]
+                sb.setSpan(ActionSpan(theme.linkColor, false) { links.onLookup(word) }, start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                at = m.range.last + 1
+            }
+            sb.append(text, at, text.length)
         }
 
         /**
          * Whether a list is shown on one line, with its items separated by semicolons: lists of
-         * glosses ("to see; to look; to watch"), and other short lists inside list items.
+         * glosses ("to see; to look; to watch"), and other short lists inside list items; but not
+         * the example sentences in a folded section.
          */
         private fun isInlineList(e: Map<*, *>, content: String?): Boolean {
             val items = children(e["content"])
@@ -291,6 +446,7 @@ class GlossaryRenderer(private val theme: RenderTheme, private val links: LinkHa
                 if ((li["tag"] as? String)?.lowercase() != "li" || hasBlockContent(li["content"], 0)) return false
             }
             if (content == "glossary") return true
+            if (folded && lists.size < 2) return false
             return lists.isNotEmpty() && items.size > 1 && items.all { plainText((it as Map<*, *>)["content"]).length <= SHORT_ITEM }
         }
 
@@ -313,7 +469,7 @@ class GlossaryRenderer(private val theme: RenderTheme, private val links: LinkHa
                 first = false
                 val start = sb.length
                 node(li["content"], depth + 2)
-                if (sb.length > start) applyCharacterStyle(style, start, sb.length, false, li["title"] as? String, attributes["data-sc-content"], depth + 1)
+                if (sb.length > start) applyCharacterStyle(style, foreground(style), start, sb.length, false, li["title"] as? String, attributes["data-sc-content"], depth + 1)
             }
         }
 
@@ -422,10 +578,13 @@ class GlossaryRenderer(private val theme: RenderTheme, private val links: LinkHa
             nestedSpan(span, start, end, depth)
         }
 
-        private fun applyCharacterStyle(style: Map<String, String>, start: Int, end: Int, block: Boolean, title: String?, content: String?, depth: Int) {
-            val background = CssColors.parse(style["background-color"] ?: style["background"])?.takeIf { Color.alpha(it) > 0 }
+        /** Applies [style] to the text from [start] to [end]; [own] is the color it sets, if any. */
+        private fun applyCharacterStyle(
+            style: Map<String, String>, own: Int?, start: Int, end: Int, block: Boolean, title: String?, content: String?, depth: Int,
+        ) {
+            val background = CssColors.parse(style["background-color"] ?: style["background"], own ?: color)?.takeIf { Color.alpha(it) > 0 }
             // Colors for Jitendex's example sentences, whose own colors depend on Yomitan's theme.
-            val foreground = CssColors.parse(style["color"])?.takeIf { Color.alpha(it) > 0 } ?: when (content) {
+            val foreground = own ?: when (content) {
                 "example-keyword" -> theme.accentColor
                 "example-sentence-b" -> theme.mutedColor
                 else -> null
@@ -435,7 +594,8 @@ class GlossaryRenderer(private val theme: RenderTheme, private val links: LinkHa
             val italic = style["font-style"]?.trim() == "italic"
 
             if (!block && background != null && canBeChip(start, end)) {
-                val fg = foreground ?: if (isLight(background)) Color.BLACK else Color.WHITE
+                // On a tint, what is behind it shows through: the text's color is as readable there.
+                val fg = foreground ?: if (Color.alpha(background) < 128) color else if (isLight(background)) Color.BLACK else Color.WHITE
                 nestedSpan(
                     ChipSpan(background, fg, size ?: 0.85f, bold, theme.dp(4f), theme.dp(1.5f), theme.dp(4f), theme.dp(4f)),
                     start, end, depth,
@@ -593,6 +753,15 @@ class GlossaryRenderer(private val theme: RenderTheme, private val links: LinkHa
 
         /** Items of nested lists up to this length are shown on one line. */
         private const val SHORT_ITEM = 40
+
+        /** What the arrow of a folded section takes the place of. */
+        private const val ARROW = "\uFFFC"
+
+        /**
+         * A word among the related words of a KRDICT entry, and the number of its homonym, if any.
+         * Endings are without the hyphen in the dictionary, and can begin with a consonant (-ㄴ다고).
+         */
+        private val KOREAN_WORD = Regex("([가-힣ㄱ-ㅎ]+(?: [가-힣ㄱ-ㅎ]+)*)[0-9]*")
 
         /**
          * Adjustments to dictionary styles for a small screen, applied after the dictionary's own

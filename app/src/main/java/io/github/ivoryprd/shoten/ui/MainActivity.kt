@@ -57,6 +57,16 @@ class MainActivity : Activity() {
     private var pendingSearch: Runnable? = null
     private var ocrDownloading = false
 
+    /** The language picked from the menu for the text in the box, whatever its letters tell. */
+    private var pickedLanguage: Language? = null
+
+    /**
+     * The language the text in the box is looked up in, and that the chip shows: kana means
+     * Japanese and Hangul Korean, unless another one was picked for it.
+     */
+    private val language: Language
+        get() = pickedLanguage ?: Languages.byLetters(searchInput.text.toString()) ?: app.searchLanguage
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -78,8 +88,9 @@ class MainActivity : Activity() {
         languageChip.setMenuArrow()
         updateLanguageChip()
         languageChip.setOnClickListener {
-            showLanguageMenu(it, app.searchLanguage) { language ->
-                app.prefs.searchLanguage = language
+            showLanguageMenu(it, language) { picked ->
+                app.prefs.searchLanguage = picked
+                pickedLanguage = picked
                 updateLanguageChip()
                 search(immediate = true)
             }
@@ -87,7 +98,11 @@ class MainActivity : Activity() {
         searchInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) = search(immediate = false)
+            override fun afterTextChanged(s: Editable?) {
+                pickedLanguage = null
+                updateLanguageChip()
+                search(immediate = false)
+            }
         })
         searchInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
@@ -189,8 +204,6 @@ class MainActivity : Activity() {
             return
         }
         val run = Runnable {
-            // Kana means Japanese and Hangul Korean, whatever the chip says.
-            val language = Languages.byLetters(text) ?: app.searchLanguage
             lookups.lookup(text, language)
             updateBackHandling()
         }
@@ -198,7 +211,7 @@ class MainActivity : Activity() {
         if (immediate) run.run() else handler.postDelayed(run, 180)
     }
 
-    private fun updateLanguageChip() = languageChip.setText(app.searchLanguage.ownName)
+    private fun updateLanguageChip() = languageChip.setText(language.ownName)
 
     private fun updateSetupCard() {
         val active = ShotenAssistService.isActive(this)

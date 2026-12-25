@@ -82,7 +82,8 @@ class LookupEngine(private val source: TermSource, private val hanja: HanjaTable
         val best = LinkedHashMap<String, TermMatch>()
         for (match in found.matches) put(best, match, KoreanLookup.ORDER)
         resolveRedirects(best, KoreanLookup.ORDER)
-        val sorted = best.values.sortedWith(KoreanLookup.ORDER)
+        // A headword by itself, typed or linked to, is meant as such: 간 is the liver before it is a form of 가다.
+        val sorted = best.values.sortedWith(compareBy<TermMatch> { it.row.expression != found.text }.then(KoreanLookup.ORDER))
         val groups = attachMeta(group(sorted, maxGroups), Language.KOREAN)
         // The hanja of the word found or, if none is, the one looked up.
         val word = groups.firstOrNull()

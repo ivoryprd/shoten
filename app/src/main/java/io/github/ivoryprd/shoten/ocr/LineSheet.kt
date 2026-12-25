@@ -27,8 +27,8 @@ import kotlin.math.min
  * white, which the recognizer reads far better than heavy outlined fonts on photos.
  */
 internal class LineSheet private constructor(val bitmap: Bitmap, private val rows: List<Row>) {
-    /** A row of a sheet: [line], cut out of the image at [crop] and drawn at [top], [scale] times as large. */
-    class Row(val line: OcrLine, val crop: Rect, val scale: Float, val top: Int)
+    /** A row of a sheet: [line], cut out of the image at [crop] and drawn at ([left], [top]), [scale] times as large. */
+    class Row(val line: OcrLine, val crop: Rect, val scale: Float, val left: Int, val top: Int)
 
     /** How lines are drawn on a sheet: as they are (in gray), or as outlined text ([outlined]). */
     enum class Look { GRAY, OUTLINED }
@@ -38,6 +38,8 @@ internal class LineSheet private constructor(val bitmap: Bitmap, private val row
         val found = rows.map { ArrayList<OcrLine>() }
         for (block in read.blocks) for (line in block.lines) {
             val box = line.box ?: continue
+            // Down several rows, not along one: their characters taken for a column of vertical text.
+            if (box.height > MAX_HEIGHT * EM) continue
             val row = rows.indexOfFirst { box.centerY >= it.top - EM / 2f && box.centerY < it.top + EM * 1.5f }
             if (row >= 0) found[row] += line
         }
@@ -52,9 +54,9 @@ internal class LineSheet private constructor(val bitmap: Bitmap, private val row
                 it === main || (b.left >= m.right - EM / 4f || b.right <= m.left + EM / 4f) && abs(b.centerY - m.centerY) < EM / 3f
             }.sortedBy { it.box!!.left }
             fun Box.back() = Box(
-                row.crop.left + (left - PAD) / row.scale,
+                row.crop.left + (left - row.left) / row.scale,
                 row.crop.top + (top - row.top) / row.scale,
-                row.crop.left + (right - PAD) / row.scale,
+                row.crop.left + (right - row.left) / row.scale,
                 row.crop.top + (bottom - row.top) / row.scale,
             )
             val chars = ArrayList<OcrChar>()
@@ -71,6 +73,12 @@ internal class LineSheet private constructor(val bitmap: Bitmap, private val row
         const val EM = 48
         private const val PAD = 30
         private const val ROW_PITCH = 2 * EM
+
+        /** The tallest a line read on a sheet can be, in em: a row is not much taller than its characters. */
+        private const val MAX_HEIGHT = 1.6f
+
+        /** Rows narrower than this (a character or two, with the room around them) are moved apart sideways. */
+        private const val NARROW = 3 * EM
 
         /** Rows per sheet, and the widest a row may be. */
         private const val ROWS = 16
@@ -109,7 +117,9 @@ internal class LineSheet private constructor(val bitmap: Bitmap, private val row
                 } finally {
                     sheet.bitmap.recycle()
                 }
-                chunk.forEachIndexed { k, i ->
+                // (Lines too small to cut out have no row.)
+                sheet.rows.forEachIndexed { k, row ->
+                    val i = chunk.first { lines[it] === row.line }
                     val again = read[k] ?: return@forEachIndexed
                     val after = confidence(again) ?: return@forEachIndexed
                     if (Log.isLoggable(TAG, Log.DEBUG)) {
@@ -131,6 +141,7 @@ internal class LineSheet private constructor(val bitmap: Bitmap, private val row
         fun create(image: Bitmap, lines: List<OcrLine>, look: Look = Look.GRAY): LineSheet? {
             val rows = ArrayList<Row>()
             var width = 0
+            var narrow = 0
             for (line in lines) {
                 val box = line.box ?: continue
                 val em = box.height
@@ -144,8 +155,10 @@ internal class LineSheet private constructor(val bitmap: Bitmap, private val row
                 )
                 if (crop.isEmpty) continue
                 val scale = min(EM / em, MAX_WIDTH / crop.width().toFloat())
-                rows += Row(line, crop, scale, PAD + rows.size * ROW_PITCH)
-                width = max(width, ceil(crop.width() * scale).toInt())
+                // Single characters straight below each other would be read as vertical text.
+                val left = PAD + if (crop.width() * scale < NARROW) narrow++ % 3 * NARROW else 0
+                rows += Row(line, crop, scale, left, PAD + rows.size * ROW_PITCH)
+                width = max(width, left - PAD + ceil(crop.width() * scale).toInt())
             }
             if (rows.isEmpty()) return null
             val bitmap = Bitmap.createBitmap(2 * PAD + width, 2 * PAD + (rows.size - 1) * ROW_PITCH + 2 * EM, Bitmap.Config.ARGB_8888)
@@ -153,7 +166,7 @@ internal class LineSheet private constructor(val bitmap: Bitmap, private val row
             canvas.drawColor(Color.WHITE)
             val gray = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) }) }
             for (row in rows) {
-                val dst = RectF(PAD.toFloat(), row.top.toFloat(), PAD + row.crop.width() * row.scale, row.top + row.crop.height() * row.scale)
+                val dst = RectF(row.left.toFloat(), row.top.toFloat(), row.left + row.crop.width() * row.scale, row.top + row.crop.height() * row.scale)
                 when (look) {
                     Look.GRAY -> canvas.drawBitmap(image, row.crop, dst, gray)
                     Look.OUTLINED -> {

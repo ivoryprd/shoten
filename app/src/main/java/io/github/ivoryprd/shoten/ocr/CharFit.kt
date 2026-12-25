@@ -1,5 +1,6 @@
 package io.github.ivoryprd.shoten.ocr
 
+import io.github.ivoryprd.shoten.util.Hangul
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -21,9 +22,12 @@ internal object CharFit {
      * the image at ([left], [top]) around the line), or [line] itself if they can't be.
      */
     fun fit(line: OcrLine, pixels: IntArray, width: Int, height: Int, left: Int, top: Int): OcrLine {
-        if (line.chars.count { it.box != null && it.text.isNotBlank() } < 2 || width <= 2 || height <= 2) return line
+        val boxed = line.chars.count { it.box != null && it.text.isNotBlank() }
+        val korean = isKorean(line)
+        if (boxed < (if (korean) 1 else 2) || width <= 2 || height <= 2) return line
         val ink = analyze(pixels, width, height, line, left, top) ?: return line
         val origin = if (line.vertical) top else left
+        if (boxed == 1) return if (ink.others.isEmpty() && ink.emoji.isEmpty()) trim(line, ink.profile, origin) else line
         if (ink.others.isNotEmpty()) {
             // A busy background (a photo, a gradient): of the measures of ink, the one whose gaps
             // are where the recognizer's boxes have their boundaries; none fitting, the boxes stay.
@@ -49,6 +53,36 @@ internal object CharFit {
         }
         val kept = if (read.size == line.chars.size) line else OcrLine(read, line.box, forceVertical = line.vertical)
         return fitTo(kept, FloatArray(excision.kept.size) { ink.profile[excision.kept[it]] }, origin, excision, ink.emoji.map { it.ink })
+    }
+
+    /** Whether [line] is a horizontal line of Korean text. */
+    private fun isKorean(line: OcrLine) = !line.vertical && line.text.any { Hangul.isSyllable(it) }
+
+    /**
+     * [line], a single Korean syllable, with its box cut down to its ink: the Korean recognizer's
+     * boxes of the first word of a wrapped line reach up to half a syllable past it on either side,
+     * and over dots after it (요…), which it doesn't read.
+     */
+    private fun trim(line: OcrLine, profile: FloatArray, origin: Int): OcrLine {
+        val index = line.chars.indexOfFirst { it.box != null && it.text.isNotBlank() }
+        val c = line.chars[index]
+        val box = c.box!!
+        val empty = (profile.maxOrNull() ?: return line) * 0.03f
+        val a = inkStart(profile, box.left - origin, box.right - origin, empty) ?: return line
+        var z = inkEnd(profile, box.left - origin, box.right - origin, empty) ?: return line
+        if (z - a > 1.5f * box.height) {
+            // Too wide for a syllable (flat ones, like 으, are low as well, but have no gaps).
+            val past = (a + 0.8f * box.height).roundToInt()
+            for (k in past until z.toInt()) if (profile[k] <= empty) { z = k.toFloat(); break }
+        }
+        val margin = 0.05f * box.height
+        val left = max(box.left, a - margin + origin)
+        val right = min(box.right, z + margin + origin)
+        // Hardly any ink: not the syllable's.
+        if (right - left < box.height / 3) return line
+        val chars = line.chars.toMutableList()
+        chars[index] = OcrChar(c.text, Box(left, box.top, right, box.bottom), c.confidence, c.read)
+        return OcrLine(chars, line.box?.let { Box(left, it.top, right, it.bottom) })
     }
 
     /**
@@ -206,7 +240,9 @@ internal object CharFit {
             val z = ends[i] + origin
             chars[index] = OcrChar(c.text, if (vertical) Box(b.left, a, b.right, z) else Box(a, b.top, z, b.bottom), c.confidence, c.read)
         }
-        return OcrLine(chars, line.box, forceVertical = vertical)
+        // The line ends where its characters do (see [trim]).
+        val box = line.box?.let { b -> if (isKorean(line)) Box(starts.first() + origin, b.top, ends.last() + origin, b.bottom) else b }
+        return OcrLine(chars, box, forceVertical = vertical)
     }
 
     /**

@@ -57,6 +57,30 @@ class LineSheetTest {
     }
 
     @Test
+    fun singleCharactersAreNotReadAsAColumn() = runBlocking {
+        val image = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888)
+        // Ends of wrapped lines, a syllable each, and one too small to be cut out.
+        val dot = line("·", Box(500f, 20f, 501f, 21f), 0.1f)
+        val lines = listOf(line("려", Box(100f, 50f, 140f, 90f), 0.4f), dot, line("요", Box(100f, 200f, 140f, 240f), 0.4f), line("다", Box(100f, 400f, 140f, 440f), 0.4f))
+        // They aren't below each other on the sheet.
+        val sheet = LineSheet.create(image, lines)!!
+        fun row(text: String, k: Int) = line(text, Box(30f + 19.2f + k % 3 * 144f, 42f + k * 96f, 30f + 67.2f + k % 3 * 144f, 90f + k * 96f), 0.8f)
+        val back = sheet.mapBack(OcrResult(listOf(OcrBlock(listOf(row("려", 0), row("요", 1), row("다", 2)))), sheet.bitmap.width, sheet.bitmap.height))
+        assertEquals(listOf("려", "요", "다"), back.map { it!!.text })
+        back.forEachIndexed { i, l -> assertEquals(lines[if (i == 0) 0 else i + 1].box!!.left, l!!.box!!.left, 0.5f) }
+        // A column down the rows is none of them; and each reading goes to its own line.
+        val kept = LineSheet.reread(image, lines) {
+            val column = OcrLine("려요다".mapIndexed { i, c -> OcrChar(c.toString(), Box(49f, 42f + i * 96f, 97f, 90f + i * 96f), 0.9f) }, Box(49f, 42f, 97f, 282f))
+            OcrResult(listOf(OcrBlock(listOf(column, row("다", 2)))), it.width, it.height)
+        }
+        assertEquals(listOf("려", "·", "요", "다"), kept.map { it.text })
+        assertSame(lines[0], kept[0])
+        assertSame(dot, kept[1])
+        assertSame(lines[2], kept[2])
+        assertEquals(0.8f, kept[3].chars.single().confidence, 0f)
+    }
+
+    @Test
     fun theReadingTheRecognizerIsSurerOfIsKept() = runBlocking {
         val image = Bitmap.createBitmap(800, 300, Bitmap.Config.ARGB_8888)
         val unsure = line("今日け", Box(100f, 50f, 220f, 90f), 0.2f)

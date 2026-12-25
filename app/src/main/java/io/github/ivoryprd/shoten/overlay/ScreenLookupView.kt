@@ -506,7 +506,8 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
     override fun onEmptyTap() {
         if (isCardShown) {
             hideCard()
-        } else {
+        } else if (ocrJob?.isActive != true) {
+            // (A tap while the text is still being read is meant for a word.)
             host.dismiss()
         }
     }

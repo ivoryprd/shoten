@@ -10,6 +10,7 @@ import io.github.ivoryprd.shoten.ShotenApp
 import io.github.ivoryprd.shoten.lookup.Language
 import io.github.ivoryprd.shoten.lookup.LookupEngine
 import io.github.ivoryprd.shoten.lookup.LookupResult
+import io.github.ivoryprd.shoten.render.GlossBlock
 import io.github.ivoryprd.shoten.render.LinkHandler
 import io.github.ivoryprd.shoten.render.RenderedResult
 import io.github.ivoryprd.shoten.render.ResultPresenter
@@ -42,11 +43,16 @@ class LookupController(
     private var presenter: ResultPresenter? = null
     private var presenterScale = 0f
     private var job: Job? = null
+
     /** A lookup: of the text at a position, or of a single kanji (or hanja) in the kanji dictionaries. */
     private data class Query(val text: String, val language: Language, val at: Int = 0, val kanji: Boolean = false)
 
-    private val history = ArrayList<Query>()
+    /** A lookup to go back to, and which of the folded sections in its results were open. */
+    private class Visit(val query: Query, val open: List<Boolean>)
+
+    private val history = ArrayList<Visit>()
     private var current: Query? = null
+    private var shown: RenderedResult? = null
 
     val canGoBack: Boolean get() = history.isNotEmpty()
 
@@ -68,16 +74,30 @@ class LookupController(
 
     fun back(): Boolean {
         val previous = history.removeLastOrNull() ?: return false
-        run(previous, nested = history.isNotEmpty(), ResultsView.Transition.BACK)
+        run(previous.query, nested = history.isNotEmpty(), ResultsView.Transition.BACK, previous.open)
         return true
     }
+
+    /** Follows a link in the results of [from] to [query]. */
+    private fun follow(from: Query, query: Query) {
+        history.add(Visit(from, shown?.let { r -> folds(r).map { it.isOpen } }.orEmpty()))
+        run(query, nested = true)
+    }
+
+    private fun folds(rendered: RenderedResult): List<GlossBlock.Fold> =
+        rendered.groups.flatMap { g -> g.entries.flatMap { it.blocks } }.filterIsInstance<GlossBlock.Fold>()
 
     fun cancel() {
         job?.cancel()
         job = null
     }
 
-    private fun run(query: Query, nested: Boolean, transition: ResultsView.Transition = ResultsView.Transition.FORWARD) {
+    private fun run(
+        query: Query,
+        nested: Boolean,
+        transition: ResultsView.Transition = ResultsView.Transition.FORWARD,
+        open: List<Boolean> = emptyList(),
+    ) {
         val (text, language) = query
         current = query
         job?.cancel()
@@ -100,8 +120,10 @@ class LookupController(
                         if (app.dictionaries.hasDictionaries(language)) "" else "\n" + context.getString(R.string.no_dictionary, context.getString(language.englishName)),
                 )
             } else {
+                folds(rendered).zip(open) { fold, isOpen -> fold.isOpen = isOpen }
                 view.bind(rendered, transition = transition)
             }
+            shown = rendered
             listener.onResult(rendered.result, nested)
         }
     }
@@ -119,15 +141,13 @@ class LookupController(
 
     override fun onLookup(query: String) {
         val cur = current ?: return
-        history.add(cur)
-        run(Query(query, cur.language), nested = true)
+        follow(cur, Query(query, cur.language))
     }
 
     override fun onLookupKanji(character: String) {
         val cur = current ?: return
         if (cur.kanji && cur.text == character) return
-        history.add(cur)
-        run(Query(character, if (cur.language == Language.KOREAN) Language.KOREAN else Language.JAPANESE, kanji = true), nested = true)
+        follow(cur, Query(character, if (cur.language == Language.KOREAN) Language.KOREAN else Language.JAPANESE, kanji = true))
     }
 
     override fun onOpenUrl(url: String) {

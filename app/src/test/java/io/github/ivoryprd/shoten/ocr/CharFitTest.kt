@@ -77,6 +77,34 @@ class CharFitTest {
     fun verticalBoxesFitTheInk() = check(vertical = true, shift = -9f, scale = 1.03f)
 
     @Test
+    fun koreanLinesEndWhereTheirTextDoes() {
+        // The first word of a wrapped line, whose box reaches half a syllable past it.
+        val w = 200
+        val (pixels, _) = line(listOf(40, 40), w, 60, vertical = false)
+        fun read(text: String, vararg boxes: Pair<Float, Float>): OcrLine {
+            val chars = text.mapIndexed { i, c -> OcrChar(c.toString(), Box(boxes[i].first, 10f, boxes[i].second, 50f)) }
+            return OcrLine(chars, chars.map { it.box!! }.reduce { a, b -> a.union(b) })
+        }
+        val fitted = CharFit.fit(read("글자", 4f to 62f, 62f to 118f), pixels, w, 60, 0, 0)
+        assertEquals(24f, fitted.box!!.left, 5f)
+        assertEquals(96f, fitted.box!!.right, 5f)
+        assertEquals(10f, fitted.box!!.top, 0f)
+        // Other languages' lines keep the recognizer's box.
+        assertEquals(4f, CharFit.fit(read("文字", 4f to 62f, 62f to 118f), pixels, w, 60, 0, 0).box!!.left, 0f)
+        // A syllable by itself.
+        val (single, cell) = line(listOf(40), w, 60, vertical = false)
+        val trimmed = CharFit.fit(read("려", 4f to 78f), single, w, 60, 0, 0)
+        assertEquals(cell[0].first, trimmed.chars.single().box!!.left, 5f)
+        assertEquals(cell[0].second, trimmed.chars.single().box!!.right, 5f)
+        assertEquals(trimmed.chars.single().box!!.left, trimmed.box!!.left, 0f)
+        // With dots after it that the recognizer didn't read.
+        for (x in listOf(66, 78, 90)) for (dx in 0 until 5) for (y in 28 until 33) single[y * w + x + dx] = black
+        val beforeDots = CharFit.fit(read("요", 24f to 96f), single, w, 60, 0, 0)
+        assertEquals(cell[0].second, beforeDots.chars.single().box!!.right, 5f)
+        assertEquals(cell[0].second, beforeDots.box!!.right, 5f)
+    }
+
+    @Test
     fun blankImagesChangeNothing() {
         val chars = listOf(OcrChar("あ", Box(0f, 0f, 20f, 20f)), OcrChar("い", Box(20f, 0f, 40f, 20f)))
         val line = OcrLine(chars, Box(0f, 0f, 40f, 20f))

@@ -2,7 +2,7 @@
 
 Shoten imports dictionaries in the [Yomitan](https://github.com/yomidevs/yomitan) format (formerly
 Yomichan), the de facto standard for free Japanese dictionaries (Jitendex, JMdict, KANJIDIC, JPDB
-frequencies, Kanjium pitch accents, …) and increasingly for Chinese and other languages. This document
+frequencies, Kanjium pitch accents, …) and increasingly for Chinese, Korean and other languages. This document
 describes what is implemented and the plan for the rest. The format is specified by the JSON schemas in
 [yomitan/ext/data/schemas](https://github.com/yomidevs/yomitan/tree/master/ext/data/schemas).
 
@@ -23,7 +23,7 @@ describes what is implemented and the plan for the rest. The format is specified
 | `styles.css` | ✅ stored and applied (subset, see below) |
 | Media (images referenced by structured content) | ✅ stored (≤ 4 MB each, 64 MB per dictionary) |
 | Dictionaries inside a subfolder of the zip | ✅ |
-| Language detection when `sourceLanguage` is missing | ✅ from the headwords (kana → Japanese, hanzi → Chinese); can be changed per dictionary |
+| Language detection when `sourceLanguage` is missing | ✅ from the headwords (kana → Japanese, Hangul → Korean, hanzi → Chinese); can be changed per dictionary |
 
 Import streams every bank through a pull parser, so memory use does not depend on the file size.
 Each dictionary is written to its own SQLite database (`files/dictionaries/<id>.db`) and only becomes
@@ -46,7 +46,25 @@ database including indexes).
 - Results are sorted by matched length, number of transformations, text variant, dictionary order and
   score, and grouped by headword + reading across dictionaries.
 - `freq` and `pitch` metadata of the headword is attached (filtered by reading when the data has one).
-- Kanji dictionaries are queried for the first character in Japanese mode.
+- Kanji dictionaries are queried for the kanji of the word found in Japanese, and for the hanja of the
+  word found in Korean.
+
+Korean is looked up by whole words instead (`KoreanLookup.kt`), since it has spaces between them:
+
+- The word that contains the tapped character is taken apart by Shoten's own parser
+  (`KoreanDeinflector.kt`): particles, endings, helper verbs, contractions and irregular stems are
+  undone, and candidates are validated against the entry's `rules` (`n`, `v`, `adj`, …) or, for
+  dictionaries without rules, its headword. So 도와주셨어요 leads to 도와주다 (*honorific › past › polite*).
+- It is also looked up together with the words after it, for expressions (고속 도로) and helper verbs
+  (할 수 있다). Words that aren't in the dictionary are split into the likeliest pieces (환경오염이 → 환경 +
+  오염이). Words within the word found (대학, 학생 in 대학생) follow it.
+- A line of text can wrap at a space or in the middle of a word, which looks the same: the parts are
+  joined if that makes a word.
+- Results are sorted by how likely the form and the word are; KRDICT's levels (★) stand for how common
+  a word is.
+- The hanja of a headword (its reading in some dictionaries, or named in the entry, as KRDICT and
+  Wiktionary do) are lined up with its syllables (`Hanja.kt`) and shown above them. Their names, meanings and strokes come from a table in
+  the app (`assets/hanja.txt`) as well as from imported kanji dictionaries.
 
 ### Rendering (`render/`)
 
@@ -54,7 +72,8 @@ Structured content is rendered to native Android text spans (no WebView):
 
 | Element | Rendering |
 | --- | --- |
-| `div`, `p`, `ul`, `ol`, `li`, `details`, `summary`, `blockquote`, headings | paragraphs; list markers from `listStyleType` (strings such as `"①"`, `disc`, `circle`, `square`, `decimal`, `lower-alpha`), nested lists |
+| `div`, `p`, `ul`, `ol`, `li`, `blockquote`, headings | paragraphs; list markers from `listStyleType` (strings such as `"①"`, `disc`, `circle`, `square`, `decimal`, `lower-alpha`), nested lists |
+| `details`, `summary` | folded away until the summary is tapped, unless `open` is set (as paragraphs inside table cells) |
 | `ruby` / `rt` / `rp` | furigana drawn above the base text |
 | `span` | inline styles; short spans with a background color become rounded chips (tags) |
 | `a` | `?query=…` links start a new lookup (with back navigation); `http(s)` links open the browser |
@@ -67,12 +86,15 @@ Structured content is rendered to native Android text spans (no WebView):
 
 Supported style properties (inline `style` objects and `styles.css`): `color`, `background-color`,
 `font-size`, `font-weight`, `font-style`, `text-decoration(-line)`, `vertical-align` (super/sub),
-`text-align` (right/center), `list-style-type`, `border-color`/`border-style` (shown as a bar next to
-the block, used for Jitendex's notes and examples), `display: none`.
+`text-align` (right/center), `list-style-type`, `border-color`/`border-style`/`border-left` (shown as a
+bar next to the block, used for Jitendex's notes and examples), `display: none`. Colors can be
+`currentColor` or mixed with `color-mix(in srgb, …)`.
 
 The CSS engine understands compound selectors (tag name plus attribute conditions such as
 `span[data-sc-content="part-of-speech-info"]`) with normal cascade order. Rules using combinators
-(`a > b`, `a b`), pseudo-classes/elements, nesting (`&`) or `@`-rules are skipped.
+(`a > b`, `a b`), pseudo-classes/elements, nesting (`&`) or `@`-rules are skipped. Custom properties
+(`--accent`) that a dictionary sets are used wherever it refers to them with `var()`; Yomitan's own theme
+variables aren't known, and what depends on them is left at the app's colors.
 
 Plain string glossaries are shown as a numbered list; CC-CEDICT-style numbered pinyin in definitions
 (`[zhong1 wen2]`) is converted to tone marks.
@@ -85,10 +107,10 @@ Plain string glossaries are shown as a numbered list; CC-CEDICT-style numbered p
    `li[data-sc-content="sense"] ul`) and CSS nesting, evaluated against the element stack during
    rendering. This removes the Jitendex-specific form symbols in favor of its own `::before` rules
    (add `content` support for `::before`/`::after`).
-2. `var()`, `color-mix()` and theme variables (`--text-color`, `--background-color`) mapped to the
-   app's light/dark colors.
-3. Collapsible `details` (collapsed by default when `open` is absent) and image `collapsible` /
-   `collapsed` flags; `imageRendering`, `verticalAlign` and `sizeUnits: "em"` for inline images.
+2. Yomitan's theme variables (`--text-color`, `--background-color`) mapped to the app's light/dark
+   colors.
+3. Image `collapsible` / `collapsed` flags; `imageRendering`, `verticalAlign` and `sizeUnits: "em"` for
+   inline images.
 4. Kanji meta (`kanji_meta_bank` frequencies) and IPA (`ipa` term meta) display; pitch accent graphs
    instead of the `ꜜ [n]` notation.
 
@@ -101,9 +123,8 @@ Plain string glossaries are shown as a numbered list; CC-CEDICT-style numbered p
 3. More text preprocessors: collapsing emphatic sequences (すっっっごい), long-vowel replacement
    (すげー → すごい), kanji variant normalization (舊字体 → 新字体), full-width/half-width
    alphanumerics.
-4. Deinflection rules for Chinese are not needed, but Yomitan dictionaries for other languages
-   (Korean, etc.) would need their own transformation tables; the engine already isolates the
-   Japanese rules behind the language setting.
+4. Yomitan dictionaries for more languages would need their own transformation tables; the engine
+   isolates the rules of Japanese and Korean behind the language setting.
 
 ### Phase 3 — dictionary management
 

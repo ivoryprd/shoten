@@ -11,6 +11,13 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
+        <item name="android:popupMenuStyle">@style/Shoten.PopupMenu</item>
+    </style>
+
+    <!-- Menus as round as everything else, a little below what opens them. -->
+    <style name="Shoten.PopupMenu" parent="android:Widget.Material.Light.PopupMenu">
+        <item name="android:popupBackground">@drawable/bg_menu</item>
+        <item name="android:dropDownVerticalOffset">4dp</item>
     </style>
 
     <style name="Theme.Shoten" parent="Theme.Shoten.Base" />

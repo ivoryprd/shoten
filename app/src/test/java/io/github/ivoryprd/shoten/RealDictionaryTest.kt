@@ -2,6 +2,7 @@ package io.github.ivoryprd.shoten
 
 import io.github.ivoryprd.shoten.dict.importer.CedictImporter
 import io.github.ivoryprd.shoten.dict.importer.YomitanImporter
+import io.github.ivoryprd.shoten.lookup.HanjaTable
 import io.github.ivoryprd.shoten.lookup.Language
 import io.github.ivoryprd.shoten.lookup.LookupEngine
 import io.github.ivoryprd.shoten.lookup.LookupResult
@@ -15,14 +16,16 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Lookups against the real Jitendex and CC-CEDICT downloads. Skipped unless the environment
- * variable SHOTEN_TEST_DATA points to a directory containing jitendex-yomitan.zip and/or
- * cedict.zip.
+ * Lookups against the real Jitendex, CC-CEDICT and KRDICT downloads. Skipped unless the environment
+ * variable SHOTEN_TEST_DATA points to a directory containing jitendex-yomitan.zip, cedict.zip
+ * and/or krdict.zip.
  */
 class RealDictionaryTest {
     companion object {
         private var jitendex: MemoryDictionary? = null
         private var cedict: MemoryDictionary? = null
+        private var krdict: MemoryDictionary? = null
+        private val hanja by lazy { HanjaTable { File("src/main/assets/hanja.txt").inputStream() } }
 
         @BeforeClass
         @JvmStatic
@@ -33,6 +36,9 @@ class RealDictionaryTest {
             }
             File(dir, "cedict.zip").takeIf { it.exists() }?.let { file ->
                 cedict = MemoryDictionary("cedict", 1).also { CedictImporter.import(file, it) }
+            }
+            File(dir, "krdict.zip").takeIf { it.exists() }?.let { file ->
+                krdict = MemoryDictionary("krdict", 2).also { YomitanImporter.import(file, it) }
             }
         }
     }
@@ -47,6 +53,14 @@ class RealDictionaryTest {
         val dict = cedict
         assumeTrue("CC-CEDICT not available", dict != null)
         return LookupEngine(MemoryTermSource(listOf(dict!!))).lookup(text, Language.CHINESE)
+    }
+
+    /** Looks up the text at the character after the | in it. */
+    private fun ko(text: String): LookupResult {
+        val dict = krdict
+        assumeTrue("KRDICT not available", dict != null)
+        val at = text.indexOf('|')
+        return LookupEngine(MemoryTermSource(listOf(dict!!)), hanja).lookup(text.replace("|", ""), Language.KOREAN, at = at.coerceAtLeast(0))
     }
 
     private fun assertTop(result: LookupResult, expression: String, reading: String? = null, length: Int? = null) {
@@ -103,6 +117,43 @@ class RealDictionaryTest {
     fun ocrQuirks() {
         assertTop(ja("コ一ヒ一"), "コーヒー", length = 4)
         assertTop(ja("ﾃﾞｰﾀ"), "データ", length = 3)
+    }
+
+    @Test
+    fun koreanSentences() {
+        val school = ko("학교|에서 친구를 만났어요")
+        assertTop(school, "학교", length = 4)
+        assertEquals("學校", school.groups[0].alt)
+        assertEquals(listOf("學", "校"), school.hanja.map { it.character })
+        val met = ko("학교에서 친구를 만|났어요")
+        assertTop(met, "만나다", length = 4)
+        assertEquals(9, met.matchStart)
+        assertTop(ko("날씨가 추|워서"), "춥다", length = 3)
+        assertTop(ko("음악을 들|으면서"), "듣다", length = 4)
+        assertTop(ko("이름을 몰|랐는데요"), "모르다", length = 5)
+        assertTop(ko("집을 지|었습니다"), "짓다", length = 5)
+        assertTop(ko("밥을 먹|이셨겠지만"), "먹이다", length = 6)
+        val pretty = ko("예|뻐졌네")
+        assertTop(pretty, "예쁘다", length = 4)
+        assertEquals(listOf("become", "past", "-네 exclamation"), pretty.groups[0].reasons)
+        assertEquals("passive", ko("글자가 만들|어졌다").groups[0].reasons.first())
+        assertTop(ko("공부|했습니다"), "공부하다")
+        assertTop(ko("이|것은"), "이것")
+        // A word split by a line break.
+        val library = ko("국립 도서\n|관에서")
+        assertTop(library, "도서관")
+        assertEquals(3, library.matchStart)
+        // Hanja words are found by their hanja too.
+        assertTop(ko("|學校에서"), "學校", "학교")
+    }
+
+    @Test
+    fun koreanMetadata() {
+        val dict = krdict.also { assumeTrue(it != null) }!!
+        assertEquals(Language.KOREAN, dict.metadata!!.sourceLanguage)
+        assertEquals("KRDICT EN", dict.metadata!!.title)
+        assertTrue(dict.terms.size > 80_000)
+        assertTrue(dict.terms.count { it.alt != null } > 25_000)
     }
 
     @Test

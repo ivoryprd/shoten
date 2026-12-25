@@ -1,5 +1,8 @@
 package io.github.ivoryprd.shoten.render
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -36,6 +39,7 @@ import io.github.ivoryprd.shoten.lookup.Language
 import java.nio.ByteBuffer
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Shows rendered lookup results as a vertical list of entries. */
@@ -156,11 +160,94 @@ class ResultsView(context: Context) : LinearLayout(context) {
         is GlossBlock.Text -> ui.text(block.text, 15f * textScale, ui.text).apply {
             textLocale = locale
             setLineSpacing(ui.dp(3).toFloat(), 1f)
-            setPadding(0, ui.dp(2), 0, ui.dp(2))
+            setPadding(0, ui.dp(2), 0, ui.dp(2) + block.spaceBelow)
             movementMethod = LinkMovementMethod.getInstance()
         }
+        is GlossBlock.Fold -> foldView(block, locale)
         is GlossBlock.Table -> tableView(block, locale)
         is GlossBlock.Image -> imageView(block)
+    }
+
+    /** The summary of a folded section; what it folds away goes below it when it is first opened. */
+    private fun foldView(fold: GlossBlock.Fold, locale: Locale): View {
+        val container = LinearLayout(context).apply {
+            orientation = VERTICAL
+            setPadding(0, 0, 0, fold.spaceBelow)
+        }
+        val arrow = (fold.summary as? Spanned)?.getSpans(0, fold.summary.length, FoldArrowSpan::class.java)?.firstOrNull()
+        val summary = ui.text(fold.summary, 15f * textScale, ui.text).apply {
+            textLocale = locale
+            contentDescription = fold.summary.filter { it != '\uFFFC' }
+            setPadding(0, ui.dp(5), 0, ui.dp(5))
+            setBackgroundResource(ui.pressable)
+        }
+        container.addView(summary, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        val content = LinearLayout(context).apply { orientation = VERTICAL }
+        fun describe() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                summary.stateDescription = context.getString(if (fold.isOpen) R.string.fold_open else R.string.fold_closed)
+            }
+        }
+        fun fill() {
+            if (content.parent != null) return
+            for (block in fold.content) content.addView(blockView(block, locale))
+            container.addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        }
+        fun turn(to: Float) {
+            arrow?.turn = to
+            summary.invalidate()
+        }
+        if (fold.isOpen) fill()
+        turn(if (fold.isOpen) 1f else 0f)
+        describe()
+
+        var animator: ValueAnimator? = null
+        summary.setOnClickListener {
+            val from = if (content.parent != null && content.visibility == View.VISIBLE) content.height else 0
+            fill()
+            animator?.cancel()
+            fold.isOpen = !fold.isOpen
+            describe()
+            val open = fold.isOpen
+            content.visibility = View.VISIBLE
+            content.measure(MeasureSpec.makeMeasureSpec(container.width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+            val full = content.measuredHeight
+            val to = if (open) full else 0
+            fun show(height: Int) {
+                content.layoutParams.height = height
+                content.alpha = if (full > 0) height.toFloat() / full else 1f
+                content.requestLayout()
+            }
+            show(from)
+            val turned = arrow?.turn ?: 0f
+            animator = ValueAnimator.ofFloat(0f, 1f).apply {
+                // Long sections take a little longer, but not in proportion.
+                duration = if (abs(to - from) > ui.dp(400)) 320 else 220
+                interpolator = DecelerateInterpolator(1.5f)
+                addUpdateListener {
+                    val f = it.animatedValue as Float
+                    show((from + (to - from) * f).roundToInt())
+                    turn(turned + ((if (open) 1f else 0f) - turned) * f)
+                }
+                addListener(object : AnimatorListenerAdapter() {
+                    private var cancelled = false
+
+                    override fun onAnimationCancel(animation: Animator) {
+                        cancelled = true
+                    }
+
+                    override fun onAnimationEnd(animation: Animator) {
+                        if (cancelled) return
+                        content.alpha = 1f
+                        content.layoutParams.height = LayoutParams.WRAP_CONTENT
+                        content.visibility = if (open) View.VISIBLE else View.GONE
+                        content.requestLayout()
+                    }
+                })
+                start()
+            }
+        }
+        return container
     }
 
     private fun tableView(table: GlossBlock.Table, locale: Locale): View {
@@ -312,6 +399,12 @@ class ResultsView(context: Context) : LinearLayout(context) {
         val accent = context.getColor(R.color.accent)
         val divider = context.getColor(R.color.divider)
 
+        /** The background of what can be pressed: ripples. */
+        val pressable: Int by lazy(LazyThreadSafetyMode.NONE) { resource(android.R.attr.selectableItemBackground) }
+
+        /** The resource that [attribute] of the theme refers to, or 0. */
+        private fun resource(attribute: Int): Int = TypedValue().also { context.theme.resolveAttribute(attribute, it, true) }.resourceId
+
         fun dp(v: Int): Int = (v * context.resources.displayMetrics.density).roundToInt()
         fun dp(v: Float): Int = (v * context.resources.displayMetrics.density).roundToInt()
 
@@ -327,9 +420,7 @@ class ResultsView(context: Context) : LinearLayout(context) {
             setColorFilter(muted)
             val pad = dp(10)
             setPadding(pad, pad, pad, pad)
-            val outValue = TypedValue()
-            context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, outValue, true)
-            if (outValue.resourceId != 0) setBackgroundResource(outValue.resourceId)
+            setBackgroundResource(resource(android.R.attr.selectableItemBackgroundBorderless))
             setOnClickListener { onClick() }
             layoutParams = ViewGroup.LayoutParams(dp(44), dp(44))
         }

@@ -1,10 +1,13 @@
 package io.github.ivoryprd.shoten.render
 
+import kotlin.math.roundToInt
+
 /**
  * A deliberately small CSS engine for Yomitan dictionary styles. It understands rules whose
  * selectors are compound selectors made of an optional tag name and attribute conditions, such as
  * `span[data-sc-content="part-of-speech-info"]`. Rules with combinators, pseudo classes or other
- * unsupported syntax are ignored, as are nested rules and at-rules.
+ * unsupported syntax are ignored, as are nested rules and at-rules. Custom properties (`--accent`)
+ * that a rule sets hold for the whole sheet; `var()` of others, such as Yomitan's own, stays as it is.
  */
 class StyleSheet private constructor(private val rules: List<Rule>) {
     private class Condition(val name: String, val value: String?)
@@ -43,6 +46,9 @@ class StyleSheet private constructor(private val rules: List<Rule>) {
         val EMPTY = StyleSheet(emptyList())
 
         private val TAG = Regex("^[a-zA-Z][a-zA-Z0-9-]*")
+
+        /** var(--name), or with a fallback that has no parentheses itself. */
+        private val VARIABLE = Regex("var\\(\\s*(--[a-zA-Z0-9_-]+)\\s*(?:,[^()]*)?\\)")
         private val ATTRIBUTE = Regex("^\\[\\s*([a-zA-Z_][a-zA-Z0-9_-]*)\\s*(?:=\\s*(\"([^\"]*)\"|'([^']*)'|([a-zA-Z0-9_-]+))\\s*)?]")
 
         fun parse(css: String?): StyleSheet {
@@ -64,7 +70,20 @@ class StyleSheet private constructor(private val rules: List<Rule>) {
                 val declarations = parseDeclarations(topLevel(body))
                 if (declarations.isNotEmpty()) rules.add(Rule(selectors, declarations, order++))
             }
-            return StyleSheet(rules)
+            val variables = HashMap<String, String>()
+            for (rule in rules) rule.declarations.filterTo(variables) { it.key.startsWith("--") }
+            if (variables.isEmpty()) return StyleSheet(rules)
+            return StyleSheet(rules.map { rule ->
+                Rule(rule.selectors, rule.declarations.filterKeys { !it.startsWith("--") }.mapValues { substitute(it.value, variables, 0) }, rule.order)
+            })
+        }
+
+        /** [value] with each var() of one of [variables] replaced by what that is set to. */
+        private fun substitute(value: String, variables: Map<String, String>, depth: Int): String {
+            if (depth > 8 || "var(" !in value) return value
+            return VARIABLE.replace(value) { m ->
+                variables[m.groupValues[1].lowercase()]?.let { substitute(it, variables, depth + 1) } ?: m.value
+            }
         }
 
         private fun stripComments(css: String): String {
@@ -175,7 +194,7 @@ class StyleSheet private constructor(private val rules: List<Rule>) {
     }
 }
 
-/** Parses CSS color values; returns null for anything unsupported (var(), color-mix(), ...). */
+/** Parses CSS color values; returns null for anything unsupported (var(), named color spaces, ...). */
 object CssColors {
     private val NAMED = mapOf(
         "black" to 0xFF000000, "white" to 0xFFFFFFFF, "red" to 0xFFFF0000, "green" to 0xFF008000,
@@ -196,10 +215,15 @@ object CssColors {
         "olivedrab" to 0xFF6B8E23, "cadetblue" to 0xFF5F9EA0, "midnightblue" to 0xFF191970, "rebeccapurple" to 0xFF663399,
     )
 
-    /** ARGB color, or null if the value is not a plain color. "transparent" returns 0. */
-    fun parse(value: String?): Int? {
+    /**
+     * ARGB color, or null if the value is not a color. "transparent" returns 0; [current] is what
+     * currentColor stands for.
+     */
+    fun parse(value: String?, current: Int? = null): Int? {
         val v = value?.trim()?.lowercase() ?: return null
         if (v == "transparent") return 0
+        if (v == "currentcolor") return current
+        if (v.startsWith("color-mix(") && v.endsWith(")")) return mix(v.substring(10, v.length - 1), current)
         NAMED[v]?.let { return it.toInt() }
         if (v.startsWith("#")) {
             val hex = v.substring(1)
@@ -220,6 +244,50 @@ object CssColors {
             if (a.endsWith("%")) a.dropLast(1).toFloatOrNull()?.div(100f) else a.toFloatOrNull()
         } ?: 1f
         return ((alpha.coerceIn(0f, 1f) * 255).toInt() shl 24) or (rgb[0] shl 16) or (rgb[1] shl 8) or rgb[2]
+    }
+
+    /** The first color among the parts of a value such as "2px solid #2a9d8f". */
+    fun find(value: String?, current: Int? = null): Int? = value?.let { split(it.trim(), ' ') }?.firstNotNullOfOrNull { parse(it, current) }
+
+    /** What is in the parentheses of a color-mix() in sRGB: "in srgb, red 13%, transparent". */
+    private fun mix(arguments: String, current: Int?): Int? {
+        val parts = split(arguments, ',')
+        if (parts.size != 3 || parts[0] != "in srgb") return null
+        val shares = parts.drop(1).map { part ->
+            val percent = Regex("^(.*?)\\s+([0-9.]+)%$").find(part)
+            val color = parse(percent?.groupValues?.get(1) ?: part, current) ?: return null
+            color to percent?.groupValues?.get(2)?.toFloatOrNull()?.div(100f)
+        }
+        val (a, shareA) = shares[0]
+        val (b, shareB) = shares[1]
+        val p = shareA ?: shareB?.let { 1f - it } ?: 0.5f
+        val q = shareB ?: (1f - p)
+        val sum = p + q
+        if (sum <= 0f) return null
+        // The colors count as much as they are opaque.
+        val alphaA = (a ushr 24) / 255f * p / sum
+        val alphaB = (b ushr 24) / 255f * q / sum
+        val alpha = alphaA + alphaB
+        if (alpha <= 0f) return 0
+        fun channel(shift: Int) = ((((a shr shift) and 0xFF) * alphaA + ((b shr shift) and 0xFF) * alphaB) / alpha).roundToInt().coerceIn(0, 255)
+        return ((alpha * minOf(1f, sum) * 255).roundToInt() shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
+    }
+
+    /** [text] split at each [separator] outside parentheses. */
+    private fun split(text: String, separator: Char): List<String> {
+        val out = ArrayList<String>()
+        var depth = 0
+        var from = 0
+        for ((i, c) in text.withIndex()) {
+            if (c == '(') depth++
+            if (c == ')') depth--
+            if (c == separator && depth == 0) {
+                out += text.substring(from, i).trim()
+                from = i + 1
+            }
+        }
+        out += text.substring(from).trim()
+        return out.filter { it.isNotEmpty() }
     }
 
     private fun channel(s: String): Int? =
