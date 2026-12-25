@@ -36,7 +36,12 @@ internal object CharFit {
             if (agreement < AGREEMENT) return line
             return fitTo(line, profile, origin, Excision(profile.size, emptyList()), emptyList(), plain = false)
         }
-        if (emoji.isEmpty()) return fitTo(line, ink.profile, origin, Excision(ink.profile.size, emptyList()), emptyList())
+        if (emoji.isEmpty()) {
+            // Solid letters can run into one another: if their gaps aren't where the recognizer's
+            // boxes have their boundaries, the boxes stay.
+            if (ink.emoji.isNotEmpty() && agreement(line, ink.profile, origin) < AGREEMENT) return line
+            return fitTo(line, ink.profile, origin, Excision(ink.profile.size, emptyList()), emptyList())
+        }
         // Emoji aren't read, but their ink is there: they are cut out of the line, and what the
         // recognizer made of them (。 for 💰, say) is left out.
         val excision = Excision(ink.profile.size, emoji.map { it.cut })

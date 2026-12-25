@@ -114,8 +114,8 @@ class CharFitTest {
 
     /**
      * A line of 40 px characters drawn as two strokes each in [colors] (null: an emoji there, a
-     * solid yellow and orange disk 48 px wide; HEAVY: a thick yellow letter with a black outline),
-     * from x = 20; the cells of the characters.
+     * solid yellow and orange disk 48 px wide; HEAVY: a thick yellow letter with a black outline;
+     * TOUCHING: one whose outline runs into those next to it), from x = 20; the cells of the characters.
      */
     private fun picture(colors: List<Int?>): Triple<IntArray, Int, List<Pair<Float, Float>>> {
         val w = 20 + colors.sumOf { if (it == null) 48 else if (it == PHONE) 56 else 40 } + 20
@@ -141,9 +141,11 @@ class CharFitTest {
                 x += 48
                 continue
             }
-            for (a in x + 4 until x + 36) for (b in 10 until 50) {
-                if (color == HEAVY) {
-                    pixels[b * w + a] = if (a < x + 7 || a >= x + 33 || b < 13 || b >= 47) black else 0xFFFFEB3B.toInt()
+            val margin = if (color == TOUCHING) 0 else 4
+            for (a in x + margin until x + 40 - margin) for (b in 10 until 50) {
+                if (color == HEAVY || color == TOUCHING) {
+                    val edge = a < x + margin + 3 || a >= x + 37 - margin || b < 13 || b >= 47
+                    pixels[b * w + a] = if (edge) black else 0xFFFFEB3B.toInt()
                 } else if ((a - x - 4) < 3 || (a - x) in 24..26 || b in 28..30) {
                     pixels[b * w + a] = color
                 }
@@ -228,6 +230,18 @@ class CharFitTest {
             assertEquals("start of $i", cell.first, c.box!!.left, 5f)
             assertEquals("end of $i", cell.second, c.box!!.right, 5f)
         }
+    }
+
+    @Test
+    fun heavyLettersThatRunIntoOneAnotherKeepTheirBoxes() {
+        // There are no gaps to tell where one ends: the recognizer knows better.
+        val (pixels, w, cells) = picture(List(6) { TOUCHING })
+        val chars = "春になると桜".mapIndexed { i, c ->
+            val b = Box(cells[i].first + 2f, 10f, cells[i].second + 2f, 50f)
+            OcrChar(c.toString(), b, 0.4f, b)
+        }
+        val fitted = CharFit.fit(OcrLine(chars, Box(22f, 10f, w - 18f, 50f)), pixels, w, 60, 0, 0)
+        assertEquals(chars.map { it.box }, fitted.chars.map { it.box })
     }
 
     @Test
@@ -363,8 +377,9 @@ class CharFitTest {
     }
 
     private companion object {
-        /** A narrow emoji and a thick outlined letter, for [picture]. */
+        /** A narrow emoji and thick outlined letters, for [picture]. */
         const val PHONE = 1
         const val HEAVY = 2
+        const val TOUCHING = 3
     }
 }

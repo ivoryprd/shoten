@@ -21,8 +21,8 @@ import kotlin.math.min
  * Lines of horizontal text read again on a sheet of their own: each cut out of the image, in gray,
  * scaled so that its characters are [EM] pixels tall, as rows far enough apart to be read as
  * separate lines. The recognizer reads unusual fonts (brush, display, serif) better so than as they
- * are on the page, if not always: of the readings of a line, the one it is surest of is kept, if it
- * has no fewer characters than the first. Lines it is still unsure of are read once more as
+ * are on the page, if not always: of the readings of a line, the one it is surest of is kept (one
+ * with fewer characters only if it is much surer). Lines it is still unsure of are read once more as
  * outlined text ([Look.OUTLINED]): their letters made out from their outlines, solid black on
  * white, which the recognizer reads far better than heavy outlined fonts on photos.
  */
@@ -90,6 +90,9 @@ internal class LineSheet private constructor(val bitmap: Bitmap, private val row
         /** How much surer of a line the recognizer must be on the sheet for that reading to be kept. */
         private const val MARGIN = 0.02f
 
+        /** How much more characters likely right a reading with fewer characters must have. */
+        private const val FEWER = 1.2f
+
         private const val TAG = "LineSheet"
 
         /** The average confidence of the recognizer in [line]'s characters, or null if it gave none. */
@@ -100,14 +103,27 @@ internal class LineSheet private constructor(val bitmap: Bitmap, private val row
         }
 
         /**
+         * Whether [again] is a better reading of a line than [before]: read with more confidence, and
+         * with no fewer characters. One left out would move the others (heavy fonts on photos are
+         * what the recognizer leaves characters out of); but it can also have taken a letter apart
+         * before (에CICI서 for 어디에서). So one with fewer characters must have clearly more that are
+         * likely right.
+         */
+        internal fun isBetter(again: OcrLine, before: OcrLine): Boolean {
+            val after = confidence(again) ?: return false
+            val first = confidence(before) ?: return false
+            fun count(line: OcrLine) = line.chars.count { it.text.isNotBlank() }
+            return after > first + MARGIN && (count(again) >= count(before) || after * count(again) > FEWER * first * count(before))
+        }
+
+        /**
          * Reads [lines] of [image] again with [recognize], on as many sheets as they take, in each
          * [Look] (in the next only those it is still [UNSURE] of): for each line, the reading of it
-         * to keep (the first one, unless the recognizer is surer of another with no fewer characters).
+         * to keep (the first one, unless the recognizer is surer of another: see [isBetter]).
          */
         suspend fun reread(image: Bitmap, lines: List<OcrLine>, recognize: suspend (Bitmap) -> OcrResult): List<OcrLine> {
             val out = lines.toMutableList()
             val best = lines.map { confidence(it) }.toMutableList()
-            fun count(line: OcrLine) = line.chars.count { it.text.isNotBlank() }
             val candidates = lines.indices.filter { lines[it].box != null && !lines[it].vertical && best[it] != null }
             for (look in Look.entries) for (chunk in candidates.filter { look == Look.GRAY || best[it]!! < UNSURE }.chunked(ROWS)) {
                 currentCoroutineContext().ensureActive()
@@ -125,10 +141,7 @@ internal class LineSheet private constructor(val bitmap: Bitmap, private val row
                     if (Log.isLoggable(TAG, Log.DEBUG)) {
                         Log.d(TAG, "$look ${lines[i].box}: '${lines[i].text}' (${confidence(lines[i])}) -> '${again.text}' ($after)")
                     }
-                    // No fewer characters (one left out would move the others: heavy fonts on
-                    // photos are what the recognizer leaves characters out of), read with more
-                    // confidence.
-                    if (count(again) >= count(lines[i]) && after > best[i]!! + MARGIN) {
+                    if (isBetter(again, out[i])) {
                         out[i] = again
                         best[i] = after
                     }

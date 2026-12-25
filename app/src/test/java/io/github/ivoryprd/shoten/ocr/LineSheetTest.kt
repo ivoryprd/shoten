@@ -5,8 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -97,9 +99,9 @@ class LineSheetTest {
         assertEquals("今日は", kept[0].text)
         assertSame(sure, kept[1])
 
-        // A reading with a character left out isn't taken, however sure.
+        // A reading with a character left out isn't taken for being a little surer.
         val shorter = LineSheet.reread(image, listOf(unsure)) { sheet ->
-            OcrResult(listOf(OcrBlock(listOf(line("今日", Box(40f, 42f, 136f, 90f), 0.9f)))), sheet.width, sheet.height)
+            OcrResult(listOf(OcrBlock(listOf(line("今日", Box(40f, 42f, 136f, 90f), 0.33f)))), sheet.width, sheet.height)
         }
         assertSame(unsure, shorter[0])
         // One with a character the first reading left out is.
@@ -108,6 +110,21 @@ class LineSheetTest {
             OcrResult(listOf(OcrBlock(listOf(line("今日は", Box(40f, 42f, 184f, 90f), 0.7f)))), sheet.width, sheet.height)
         }
         assertEquals("今日は", longer[0].text)
+    }
+
+    @Test
+    fun aReadingWithFewerCharactersMustBeMuchSurer() {
+        fun reading(text: String, confidence: Float) = OcrLine(text.map { OcrChar(it.toString(), null, if (it == ' ') 1f else confidence) })
+        // Letters taken apart, or bits of the picture read as characters.
+        assertTrue(LineSheet.isBetter(reading("이 책은 어디에서 샀어요?", 0.57f), reading("0리은 에CICI서 있아요?", 0.25f)))
+        assertTrue(LineSheet.isBetter(reading("버스를 눔쳐서 늦었습니다.", 0.55f), reading("A를 농R서 늦았습니다}.o", 0.15f)))
+        // A character left out.
+        assertFalse(LineSheet.isBetter(reading("趣まはグームをしてこしました", 0.5f), reading("趣まはグームをして過こしました", 0.45f)))
+        // As many, but not surer.
+        assertFalse(LineSheet.isBetter(reading("今日は", 0.41f), reading("今目は", 0.4f)))
+        assertTrue(LineSheet.isBetter(reading("今日は", 0.5f), reading("今目は", 0.4f)))
+        // Without confidences, there is nothing to tell.
+        assertFalse(LineSheet.isBetter(reading("今日は", 1f), reading("今目は", 0.4f)))
     }
 
     @Test
