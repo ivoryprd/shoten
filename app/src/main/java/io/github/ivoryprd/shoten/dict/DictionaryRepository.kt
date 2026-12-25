@@ -228,9 +228,11 @@ class DictionaryRepository(private val dir: File) {
         override fun findTermMeta(expressions: Collection<String>, language: Language): List<TermMetaRow> =
             lock.read { enabledDatabases(language).flatMap { it.findTermMeta(expressions) } }
 
-        override fun findKanji(characters: Collection<String>): List<KanjiRow> =
+        override fun findKanji(characters: Collection<String>, language: Language): List<KanjiRow> =
             lock.read {
-                dictionaries.filter { it.enabled && it.kanji > 0 }.mapNotNull { openLocked(it.id) }
+                // Dictionaries of hanja are for Korean only, and the others for the other languages.
+                dictionaries.filter { it.enabled && it.kanji > 0 && (it.language == Language.OTHER || (it.language == Language.KOREAN) == (language == Language.KOREAN)) }
+                    .mapNotNull { openLocked(it.id) }
                     .flatMap { it.findKanji(characters) }
             }
     }

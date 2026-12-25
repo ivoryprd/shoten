@@ -7,8 +7,9 @@ package io.github.ivoryprd.shoten.lookup
  *   the candidate is the original text (which may be any kind of word).
  * @property reasons the applied transformations, from the dictionary form outwards (e.g.
  *   ["negative", "past"] for 食べなかった).
+ * @property cost how far-fetched the candidate is, for comparing candidates for the same text.
  */
-data class Deinflection(val text: String, val conditions: Int, val reasons: List<String>)
+data class Deinflection(val text: String, val conditions: Int, val reasons: List<String>, val cost: Int = reasons.size * 10)
 
 /**
  * Rule-based Japanese deinflector. Each rule replaces an inflected suffix with a less inflected

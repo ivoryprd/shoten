@@ -1,18 +1,26 @@
 package io.github.ivoryprd.shoten.lookup
 
 import io.github.ivoryprd.shoten.util.Cjk
+import io.github.ivoryprd.shoten.util.Hangul
 import kotlin.math.abs
 
 /**
  * Finds dictionary entries for the text starting at the scan position, Yomitan style: every
  * prefix of the text is tried (longest first), Japanese prefixes are also deinflected, and the
- * longest matches are shown first.
+ * longest matches are shown first. Korean goes by whole words instead (see [KoreanLookup]).
  */
-class LookupEngine(private val source: TermSource) {
+class LookupEngine(private val source: TermSource, private val hanja: HanjaTable? = null) {
+    private val korean = KoreanLookup(source)
 
     private class Candidate(val sourceLength: Int, val conditions: Int, val reasons: List<String>, val variant: Int)
 
-    fun lookup(rawText: String, language: Language, maxGroups: Int = MAX_GROUPS): LookupResult {
+    /**
+     * Looks up the text at [at] in [context]. For Korean, that should include the start of the
+     * word; other languages are read from [at] on.
+     */
+    fun lookup(context: String, language: Language, maxGroups: Int = MAX_GROUPS, at: Int = 0): LookupResult {
+        if (language == Language.KOREAN) return lookupKorean(context, at, maxGroups)
+        val rawText = if (at == 0) context else context.substring(at.coerceIn(0, context.length))
         val text = prepareScanText(rawText, if (language == Language.CHINESE) MAX_SCAN_CHINESE else MAX_SCAN)
         if (text.isEmpty()) return LookupResult.empty(text, language)
 
@@ -50,10 +58,10 @@ class LookupEngine(private val source: TermSource) {
                     if (match == null || MATCH_ORDER.compare(m, match) < 0) match = m
                 }
             }
-            if (match != null) put(best, match)
+            if (match != null) put(best, match, MATCH_ORDER)
         }
 
-        resolveRedirects(best)
+        resolveRedirects(best, MATCH_ORDER)
 
         val sorted = best.values.sortedWith(MATCH_ORDER)
         val groups = group(sorted, maxGroups)
@@ -62,21 +70,51 @@ class LookupEngine(private val source: TermSource) {
         val kanji = if (japanese) {
             val word = text.take(groups.maxOfOrNull { it.sourceLength }?.takeIf { it > 0 } ?: Character.charCount(text.codePointAt(0)))
             val characters = Cjk.codePoints(word).filter { Cjk.isHan(it) }.map { String(Character.toChars(it)) }.distinct().toList()
-            if (characters.isEmpty()) emptyList() else source.findKanji(characters).sortedBy { characters.indexOf(it.character) }
+            if (characters.isEmpty()) emptyList() else source.findKanji(characters, language).sortedBy { characters.indexOf(it.character) }
         } else {
             emptyList()
         }
         return LookupResult(text, language, withMeta, kanji)
     }
 
-    /** The entries of kanji dictionaries for [character]. */
-    fun lookupKanji(character: String): LookupResult =
-        LookupResult(character, Language.JAPANESE, emptyList(), source.findKanji(listOf(character)))
+    private fun lookupKorean(context: String, at: Int, maxGroups: Int): LookupResult {
+        val found = korean.find(if (at == 0) Hangul.normalize(context) else context, at)
+        val best = LinkedHashMap<String, TermMatch>()
+        for (match in found.matches) put(best, match, KoreanLookup.ORDER)
+        resolveRedirects(best, KoreanLookup.ORDER)
+        val sorted = best.values.sortedWith(KoreanLookup.ORDER)
+        val groups = attachMeta(group(sorted, maxGroups), Language.KOREAN)
+        // The hanja of the word found or, if none is, the one looked up.
+        val word = groups.firstOrNull()
+        val characters = hanjaOf(
+            when {
+                word == null -> Cjk.takeCodePoints(found.text.drop(at), 1)
+                Cjk.containsHan(word.expression) -> word.expression
+                else -> word.alt.orEmpty()
+            },
+        )
+        val start = sorted.firstOrNull()?.start ?: at
+        return LookupResult(found.text, Language.KOREAN, groups, hanjaRows(characters), start, characters.mapNotNull { hanja?.get(it) })
+    }
 
-    private fun put(best: MutableMap<String, TermMatch>, match: TermMatch) {
+    /** The entries for the [character] in kanji dictionaries or, for Korean, also in the app's own table of hanja. */
+    fun lookupKanji(character: String, language: Language): LookupResult {
+        if (language != Language.KOREAN) return LookupResult(character, language, emptyList(), source.findKanji(listOf(character), language))
+        val characters = hanjaOf(character)
+        return LookupResult(character, language, emptyList(), hanjaRows(characters), 0, characters.mapNotNull { hanja?.get(it) })
+    }
+
+    /** The hanja in [text]; of several spellings (沙果/砂果) those of the first. */
+    private fun hanjaOf(text: String): List<String> =
+        Cjk.codePoints(Hanja.firstSpelling(text)).filter { Cjk.isHan(it) }.map { String(Character.toChars(it)) }.distinct().toList()
+
+    private fun hanjaRows(characters: List<String>): List<KanjiRow> =
+        if (characters.isEmpty()) emptyList() else source.findKanji(characters, Language.KOREAN).sortedBy { characters.indexOf(it.character) }
+
+    private fun put(best: MutableMap<String, TermMatch>, match: TermMatch, order: Comparator<TermMatch>) {
         val key = match.row.dictionary.id + ':' + match.row.rowId
         val existing = best[key]
-        if (existing == null || MATCH_ORDER.compare(match, existing) < 0) best[key] = match
+        if (existing == null || order.compare(match, existing) < 0) best[key] = match
     }
 
     /**
@@ -84,7 +122,7 @@ class LookupEngine(private val source: TermSource) {
      * pointer to the main entry, encoded as a [term, [reasons]] item. Replace those entries with
      * the entries they point to.
      */
-    private fun resolveRedirects(best: MutableMap<String, TermMatch>) {
+    private fun resolveRedirects(best: MutableMap<String, TermMatch>, order: Comparator<TermMatch>) {
         val redirects = best.entries.mapNotNull { (key, match) ->
             val targets = match.row.glossary.mapNotNull { item ->
                 val list = item as? List<*> ?: return@mapNotNull null
@@ -108,12 +146,15 @@ class LookupEngine(private val source: TermSource) {
                     val seq = match.row.sequence
                     val preferred = if (seq != null && seq != 0L) candidates.filter { it.sequence == abs(seq) } else emptyList()
                     for (target in preferred.ifEmpty { candidates }) {
-                        resolved.add(TermMatch(target, match.sourceLength, match.reasons + extraReasons, match.variant, match.byReading))
+                        // The cost is for the word, so that of the entry it was found by goes.
+                        val cost = if (match.cost == 0) 0 else match.cost - KoreanLookup.costOf(match.row) + KoreanLookup.costOf(target)
+                        val reasons = match.reasons + extraReasons.map { KoreanLookup.REDIRECTS[it] ?: it }
+                        resolved.add(TermMatch(target, match.sourceLength, reasons, match.variant, match.byReading, match.start, cost))
                     }
                 }
                 if (resolved.isNotEmpty()) {
                     best.remove(key)
-                    for (m in resolved) put(best, m)
+                    for (m in resolved) put(best, m, order)
                 }
             }
         }
@@ -122,7 +163,9 @@ class LookupEngine(private val source: TermSource) {
     private fun group(sorted: List<TermMatch>, maxGroups: Int): List<TermGroup> {
         val groups = LinkedHashMap<String, MutableList<TermMatch>>()
         for (m in sorted) {
-            val key = m.row.expression + '\u0000' + m.row.reading
+            // Korean words that only their hanja tell apart (사과 沙果 and 謝過) are separate, as kanji words are.
+            val hanja = if (m.row.dictionary.language == Language.KOREAN) m.row.alt.orEmpty() else ""
+            val key = m.row.expression + '\u0000' + m.row.reading + '\u0000' + hanja
             val list = groups[key]
             if (list == null) {
                 if (groups.size >= maxGroups) continue
@@ -133,7 +176,7 @@ class LookupEngine(private val source: TermSource) {
         }
         return groups.values.map { matches ->
             val first = matches.first()
-            val entries = matches.sortedWith(compareBy({ it.row.dictionary.priority }, { -it.row.score }, { it.row.rowId }))
+            val entries = matches.sortedWith(compareBy({ it.row.dictionary.priority }, { it.cost }, { -it.row.score }, { it.row.rowId }))
             TermGroup(
                 expression = first.row.expression,
                 reading = first.row.reading,

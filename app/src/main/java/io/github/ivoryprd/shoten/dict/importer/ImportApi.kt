@@ -2,6 +2,7 @@ package io.github.ivoryprd.shoten.dict.importer
 
 import io.github.ivoryprd.shoten.lookup.Language
 import io.github.ivoryprd.shoten.util.Cjk
+import io.github.ivoryprd.shoten.util.Hangul
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -85,17 +86,23 @@ interface ImportProgress {
 /** Guesses a dictionary's language from sample headwords. */
 class LanguageDetector {
     private var kana = 0
+    private var hangul = 0
     private var han = 0
     private var samples = 0
 
-    fun add(text: String) {
+    fun add(text: String, reading: String = "") {
         if (samples >= 2000) return
         samples++
-        if (Cjk.containsKana(text)) kana++ else if (Cjk.containsHan(text)) han++
+        when {
+            Cjk.containsKana(text) -> kana++
+            Hangul.contains(text) || Hangul.contains(reading) -> hangul++
+            Cjk.containsHan(text) -> han++
+        }
     }
 
     fun result(): Language = when {
         kana > 0 && kana * 20 >= samples -> Language.JAPANESE
+        hangul > samples / 4 -> Language.KOREAN
         han > samples / 4 -> Language.CHINESE
         else -> Language.OTHER
     }

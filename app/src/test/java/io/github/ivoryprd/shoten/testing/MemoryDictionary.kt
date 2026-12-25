@@ -105,8 +105,8 @@ class MemoryTermSource(private val dictionaries: List<MemoryDictionary>) : TermS
             .flatMap { d -> d.termMeta.filter { it.expression in set } }
     }
 
-    override fun findKanji(characters: Collection<String>): List<KanjiRow> {
+    override fun findKanji(characters: Collection<String>, language: Language): List<KanjiRow> {
         val set = characters.toSet()
-        return dictionaries.flatMap { d -> d.kanji.filter { it.character in set } }
+        return dictionaries.filter { it.language == language || it.language == Language.OTHER }.flatMap { d -> d.kanji.filter { it.character in set } }
     }
 }

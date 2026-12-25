@@ -106,6 +106,30 @@ class ImportersTest {
     }
 
     @Test
+    fun koreanWordsGetTheirHanja() {
+        fun entry(origin: String) = """{"type":"structured-content","content":{"tag":"div","data":{"class":"entry"},"content":[{"tag":"span","data":{"class":"origin"},"content":"$origin"},"x"]}}"""
+        val file = zip(
+            "index.json" to """{"title":"KRDICT","revision":"1","format":3}""",
+            "term_bank_1.json" to """[["학교","","Noun","n",399,[${entry("學校")}],1,"★★★"],["學校","학교","Noun","n",399,[${entry("學校")}],1,"★★★"],
+                ["컴퓨터","","Noun","n",399,[${entry("computer")}],2,""],["사과","沙果","Noun","n",1,["apple"],3,""]]""",
+        )
+        val dict = MemoryDictionary("d")
+        // Known to be Korean by its words.
+        assertEquals(Language.KOREAN, YomitanImporter.import(file, dict).sourceLanguage)
+        assertEquals(listOf("學校", null, null, "沙果"), dict.terms.map { it.alt })
+        assertEquals(listOf("학교", "학교", "컴퓨터", "사과"), dict.terms.map { it.reading })
+    }
+
+    @Test
+    fun hanjaDictionariesAreKorean() {
+        val file = zip(
+            "index.json" to """{"title":"Hanja","revision":"1","format":3}""",
+            "kanji_bank_1.json" to """[["學","학","배울","",["learn"],{}]]""",
+        )
+        assertEquals(Language.KOREAN, YomitanImporter.import(file, MemoryDictionary("d")).sourceLanguage)
+    }
+
+    @Test
     fun rejectsInvalidZips() {
         for (files in listOf(
             arrayOf("readme.txt" to "x"),

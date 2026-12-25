@@ -10,6 +10,9 @@ import android.text.style.StyleSpan
 import io.github.ivoryprd.shoten.Prefs
 import io.github.ivoryprd.shoten.dict.DictionaryDb
 import io.github.ivoryprd.shoten.lookup.Furigana
+import io.github.ivoryprd.shoten.lookup.FuriganaSegment
+import io.github.ivoryprd.shoten.lookup.Hanja
+import io.github.ivoryprd.shoten.lookup.HanjaEntry
 import io.github.ivoryprd.shoten.lookup.KanjiRow
 import io.github.ivoryprd.shoten.lookup.Language
 import io.github.ivoryprd.shoten.lookup.LookupResult
@@ -32,7 +35,7 @@ class RenderedGroup(
     val locale: Locale,
 )
 
-class RenderedKanji(val character: String, val body: CharSequence, val dictionaryTitle: String)
+class RenderedKanji(val character: String, val body: CharSequence, val dictionaryTitle: String, val locale: Locale)
 
 class RenderedResult(val result: LookupResult, val groups: List<RenderedGroup>, val kanji: List<RenderedKanji>)
 
@@ -41,16 +44,18 @@ class ResultPresenter(private val theme: RenderTheme, private val prefs: Prefs, 
     private val glossary = GlossaryRenderer(theme, links)
 
     fun present(result: LookupResult, maxGroups: Int = Int.MAX_VALUE): RenderedResult {
-        // Kanji in headwords open their entries if there is a kanji dictionary.
-        val kanjiLinks = result.kanji.isNotEmpty()
+        // Kanji in headwords open their entries if there is a kanji dictionary (for hanja, there always is).
+        val kanjiLinks = result.kanji.isNotEmpty() || result.language == Language.KOREAN
         val groups = result.groups.take(maxGroups).map { presentGroup(it, result.language, kanjiLinks) }
-        val kanji = result.kanji.map { presentKanji(it) }
+        val kanji = result.hanja.map { presentHanja(it) } + result.kanji.map { presentKanji(it) }
         return RenderedResult(result, groups, kanji)
     }
 
     private fun presentGroup(g: TermGroup, language: Language, kanjiLinks: Boolean): RenderedGroup {
         val chinese = language == Language.CHINESE || g.entries.first().row.dictionary.language == Language.CHINESE
+        val korean = !chinese && (language == Language.KOREAN || g.entries.first().row.dictionary.language == Language.KOREAN)
         val locale = when {
+            korean -> Locale.KOREAN
             !chinese -> Locale.JAPANESE
             g.alt != null && looksTraditional(g.expression, g.alt) -> Locale.TRADITIONAL_CHINESE
             else -> Locale.SIMPLIFIED_CHINESE
@@ -66,6 +71,8 @@ class ResultPresenter(private val theme: RenderTheme, private val prefs: Prefs, 
                 header.setSpan(RelativeSizeSpan(0.8f), s, header.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             subtitle = pinyin(g.reading, g.entries.first().row.dictionary.readingFormat == "pinyin-numbered")
+        } else if (korean) {
+            koreanHeader(header, g, kanjiLinks)
         } else {
             for (segment in Furigana.distribute(g.expression, g.reading)) {
                 val s = header.length
@@ -74,18 +81,7 @@ class ResultPresenter(private val theme: RenderTheme, private val prefs: Prefs, 
                     header.setSpan(RubySpan(segment.ruby, 0.5f, theme.mutedColor), s, header.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
             }
-            if (kanjiLinks) {
-                var i = 0
-                while (i < header.length) {
-                    val cp = Character.codePointAt(header, i)
-                    val n = Character.charCount(cp)
-                    if (Cjk.isHan(cp)) {
-                        val character = String(Character.toChars(cp))
-                        header.setSpan(ActionSpan(null, false) { links.onLookupKanji(character) }, i, i + n, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    }
-                    i += n
-                }
-            }
+            if (kanjiLinks) linkKanji(header, 0)
         }
 
         val reasons = if (g.reasons.isEmpty()) null else SpannableStringBuilder(g.reasons.joinToString(" › ")).also {
@@ -105,6 +101,55 @@ class ResultPresenter(private val theme: RenderTheme, private val prefs: Prefs, 
         }
 
         return RenderedGroup(header, subtitle, g.expression, reasons, badges(g), entries, locale)
+    }
+
+    /**
+     * The word with the hanja of each syllable above it, as furigana is above kanji; a tap on the
+     * syllable opens its hanja. A word written in hanja has its reading above it instead.
+     */
+    private fun koreanHeader(header: SpannableStringBuilder, g: TermGroup, links: Boolean) {
+        val written = Cjk.containsHan(g.expression)
+        val segments = when {
+            written -> Hanja.distribute(g.reading, g.expression)?.map { if (it.ruby != null) FuriganaSegment(it.ruby, it.text) else it }
+            g.alt != null -> Hanja.distribute(g.expression, g.alt)
+            else -> null
+        }
+        if (segments == null) {
+            header.append(g.expression)
+            // Hanja that don't line up with the syllables go beside the word.
+            val beside = if (written) g.reading.takeIf { it != g.expression } else g.alt
+            if (beside != null) {
+                val s = header.length
+                header.append("  ").append(beside)
+                header.setSpan(ForegroundColorSpan(theme.mutedColor), s, header.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                header.setSpan(RelativeSizeSpan(0.8f), s, header.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            if (links) linkKanji(header, 0)
+            return
+        }
+        for (segment in segments) {
+            val s = header.length
+            header.append(segment.text)
+            val ruby = segment.ruby ?: continue
+            header.setSpan(RubySpan(ruby, 0.55f, theme.mutedColor), s, header.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (!links) continue
+            val character = if (written) segment.text else ruby
+            header.setSpan(ActionSpan(null, false) { this.links.onLookupKanji(character) }, s, header.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
+    /** Makes the kanji in [text] from [from] on open their entries. */
+    private fun linkKanji(text: SpannableStringBuilder, from: Int) {
+        var i = from
+        while (i < text.length) {
+            val cp = Character.codePointAt(text, i)
+            val n = Character.charCount(cp)
+            if (Cjk.isHan(cp)) {
+                val character = String(Character.toChars(cp))
+                text.setSpan(ActionSpan(null, false) { links.onLookupKanji(character) }, i, i + n, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            i += n
+        }
     }
 
     private fun badges(g: TermGroup): CharSequence? {
@@ -166,7 +211,31 @@ class ResultPresenter(private val theme: RenderTheme, private val prefs: Prefs, 
         return out
     }
 
+    /** A hanja of the app's own table: 學 · learning, knowledge; school · 배울 학 · 16 strokes. */
+    private fun presentHanja(h: HanjaEntry): RenderedKanji {
+        val sb = SpannableStringBuilder()
+        if (h.meaning.isNotEmpty()) {
+            sb.append(h.meaning)
+            sb.setSpan(StyleSpan(Typeface.BOLD), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        if (h.names.isNotEmpty()) {
+            if (sb.isNotEmpty()) sb.append('\n')
+            // A name stays on one line.
+            sb.append(h.names.split(", ").joinToString(", ") { name -> name.split(" · ").joinToString(" · ") { unbroken(it.replace(' ', '\u00A0')) } })
+        }
+        val facts = listOfNotNull(if (h.strokes > 0) "${h.strokes} strokes" else null, if (h.basic) "Taught in schools" else null)
+        if (facts.isNotEmpty()) {
+            if (sb.isNotEmpty()) sb.append('\n')
+            val s = sb.length
+            sb.append(facts.joinToString("  ·  ") { it.replace(' ', '\u00A0') })
+            sb.setSpan(ForegroundColorSpan(theme.mutedColor), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(RelativeSizeSpan(0.85f), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return RenderedKanji(h.character, sb, "libhangul · Unihan", Locale.KOREAN)
+    }
+
     private fun presentKanji(k: KanjiRow): RenderedKanji {
+        val korean = k.dictionary.language == Language.KOREAN
         val sb = SpannableStringBuilder()
         fun muted(text: String, size: Float = 1f) {
             val s = sb.length
@@ -185,13 +254,13 @@ class ResultPresenter(private val theme: RenderTheme, private val prefs: Prefs, 
         val on = k.onyomi.split(' ').filter { it.isNotEmpty() }
         if (on.isNotEmpty()) {
             newLine()
-            muted("On  ")
+            muted(if (korean) "Eum  " else "On  ")
             sb.append(on.joinToString("、") { unbroken(it) })
         }
         val kun = k.kunyomi.split(' ').filter { it.isNotEmpty() }
         if (kun.isNotEmpty()) {
             newLine()
-            muted("Kun  ")
+            muted(if (korean) "Hun  " else "Kun  ")
             kun.forEachIndexed { i, reading ->
                 if (i > 0) sb.append("、")
                 // The okurigana (after the dot) in muted color: つよ.い → つよい.
@@ -209,7 +278,7 @@ class ResultPresenter(private val theme: RenderTheme, private val prefs: Prefs, 
             newLine()
             muted(facts.joinToString("  ·  ") { it.replace(' ', '\u00A0') }, 0.85f)
         }
-        return RenderedKanji(k.character, sb, k.dictionary.title)
+        return RenderedKanji(k.character, sb, k.dictionary.title, if (korean) Locale.KOREAN else Locale.JAPANESE)
     }
 
     /** [s] kept on one line: Japanese text otherwise wraps between any two characters. */

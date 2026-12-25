@@ -1,6 +1,9 @@
 package io.github.ivoryprd.shoten.dict.importer
 
+import io.github.ivoryprd.shoten.lookup.Hanja
 import io.github.ivoryprd.shoten.lookup.Language
+import io.github.ivoryprd.shoten.util.Cjk
+import io.github.ivoryprd.shoten.util.Hangul
 import io.github.ivoryprd.shoten.util.Json
 import io.github.ivoryprd.shoten.util.JsonException
 import io.github.ivoryprd.shoten.util.JsonReader
@@ -66,7 +69,7 @@ object YomitanImporter {
             val totalBytes = banks.sumOf { maxOf(it.third.size, 1L) }.toFloat()
             var doneBytes = 0L
             val detector = LanguageDetector()
-            var hasKanji = false
+            var kanjiLanguage: Language? = null
             for ((kind, _, entry) in banks) {
                 val counting = CountingInputStream(zip.getInputStream(entry))
                 val reader = JsonReader(BufferedReader(InputStreamReader(counting, Charsets.UTF_8), 64 * 1024))
@@ -80,8 +83,8 @@ object YomitanImporter {
                             "term_bank" -> readTermBank(it, format, sink, detector, report)
                             "term_meta_bank" -> readMetaBank(it, report) { e, m, d -> sink.termMeta(e, m, d) }
                             "kanji_bank" -> {
-                                readKanjiBank(it, format, sink, report)
-                                hasKanji = true
+                                val korean = readKanjiBank(it, format, sink, report)
+                                if (kanjiLanguage == null) kanjiLanguage = if (korean) Language.KOREAN else Language.JAPANESE
                             }
                             "kanji_meta_bank" -> readMetaBank(it, report) { e, m, d -> sink.kanjiMeta(e, m, d) }
                             "tag_bank" -> readTagBank(it, sink)
@@ -100,8 +103,9 @@ object YomitanImporter {
             importMedia(zip, base, sink)
 
             val declared = Language.fromCode(index.string("sourceLanguage"))
-            // Kanji dictionaries (KANJIDIC) have no terms to tell by: kanji with on and kun readings are Japanese.
-            val detected = detector.result().let { if (it == Language.OTHER && hasKanji) Language.JAPANESE else it }
+            // Kanji dictionaries (KANJIDIC) have no terms to tell by: kanji with on and kun readings
+            // are Japanese, and those with readings in Hangul are Korean.
+            val detected = detector.result().let { if (it == Language.OTHER) kanjiLanguage ?: it else it }
             val metadata = DictionaryMetadata(
                 title = title,
                 revision = revision,
@@ -188,11 +192,12 @@ object YomitanImporter {
                 if (reader.hasNext()) termTags = reader.textOrEmpty()
             }
             if (expression.isNotEmpty()) {
-                detector.add(expression)
+                detector.add(expression, reading)
+                val hanja = Hanja.find(expression, reading, glossary)
                 sink.term(
                     expression = expression,
-                    reading = reading.ifEmpty { expression },
-                    alt = null,
+                    reading = if (reading.isEmpty() || hanja != null && Cjk.containsHan(reading)) expression else reading,
+                    alt = hanja,
                     definitionTags = definitionTags,
                     rules = rules,
                     score = score,
@@ -213,7 +218,9 @@ object YomitanImporter {
         }
     }
 
-    private fun readKanjiBank(reader: JsonReader, format: Int, sink: ImportSink, report: () -> Unit) {
+    /** Returns whether the kanji have Korean readings. */
+    private fun readKanjiBank(reader: JsonReader, format: Int, sink: ImportSink, report: () -> Unit): Boolean {
+        var korean = false
         forEachRow(reader, report) {
             val character = reader.textOrEmpty()
             val onyomi = reader.textOrEmpty()
@@ -231,8 +238,10 @@ object YomitanImporter {
             }
             if (character.isNotEmpty()) {
                 sink.kanji(character, onyomi, kunyomi, tags, Json.write(meanings), Json.write(stats ?: emptyMap<String, Any?>()))
+                if (Hangul.contains(onyomi) || Hangul.contains(kunyomi)) korean = true
             }
         }
+        return korean
     }
 
     private fun readTagBank(reader: JsonReader, sink: ImportSink) {

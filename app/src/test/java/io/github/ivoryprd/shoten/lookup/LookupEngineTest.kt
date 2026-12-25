@@ -145,9 +145,9 @@ class LookupEngineTest {
 
     @Test
     fun looksUpSingleKanji() {
-        val r = engine.lookupKanji("強")
+        val r = engine.lookupKanji("強", Language.JAPANESE)
         assertTrue(r.groups.isEmpty())
         assertEquals("strong", r.kanji.single().meanings.single())
-        assertTrue(engine.lookupKanji("猫").isEmpty)
+        assertTrue(engine.lookupKanji("猫", Language.JAPANESE).isEmpty)
     }
 }

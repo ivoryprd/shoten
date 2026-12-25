@@ -367,7 +367,8 @@ class DictionariesActivity : Activity() {
         val languages = menu.menu.addSubMenu(0, MENU_LANGUAGE, 2, getString(R.string.action_language, languageName(d.language)))
         languages.add(0, MENU_LANG_JA, 0, R.string.language_japanese)
         languages.add(0, MENU_LANG_ZH, 1, R.string.language_chinese)
-        languages.add(0, MENU_LANG_OTHER, 2, R.string.language_other)
+        languages.add(0, MENU_LANG_KO, 2, R.string.language_korean)
+        languages.add(0, MENU_LANG_OTHER, 3, R.string.language_other)
         menu.menu.add(0, MENU_DELETE, 3, R.string.action_delete)
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
@@ -379,6 +380,7 @@ class DictionariesActivity : Activity() {
                 }
                 MENU_LANG_JA -> app.dictionaries.setLanguage(d.id, Language.JAPANESE)
                 MENU_LANG_ZH -> app.dictionaries.setLanguage(d.id, Language.CHINESE)
+                MENU_LANG_KO -> app.dictionaries.setLanguage(d.id, Language.KOREAN)
                 MENU_LANG_OTHER -> app.dictionaries.setLanguage(d.id, Language.OTHER)
                 MENU_DELETE -> confirmDelete(d)
                 else -> return@setOnMenuItemClickListener false
@@ -423,6 +425,7 @@ class DictionariesActivity : Activity() {
         when (language) {
             Language.JAPANESE -> R.string.language_japanese
             Language.CHINESE -> R.string.language_chinese
+            Language.KOREAN -> R.string.language_korean
             Language.OTHER -> R.string.language_other
         },
     )
@@ -497,5 +500,6 @@ class DictionariesActivity : Activity() {
         private const val MENU_LANG_JA = 5
         private const val MENU_LANG_ZH = 6
         private const val MENU_LANG_OTHER = 7
+        private const val MENU_LANG_KO = 8
     }
 }

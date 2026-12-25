@@ -4,6 +4,7 @@ package io.github.ivoryprd.shoten.lookup
 enum class Language(val code: String) {
     JAPANESE("ja"),
     CHINESE("zh"),
+    KOREAN("ko"),
     OTHER("");
 
     companion object {
@@ -12,6 +13,7 @@ enum class Language(val code: String) {
             code.equals("ja", true) || code.startsWith("ja-", true) || code.equals("jpn", true) -> JAPANESE
             code.equals("zh", true) || code.startsWith("zh-", true) || code.equals("yue", true) ||
                 code.equals("cmn", true) -> CHINESE
+            code.equals("ko", true) || code.startsWith("ko-", true) || code.equals("kor", true) -> KOREAN
             else -> OTHER
         }
     }
@@ -40,7 +42,10 @@ class TermRow(
     val rowId: Long,
     val expression: String,
     val reading: String,
-    /** Alternative written form (e.g. the traditional form of a simplified Chinese headword). */
+    /**
+     * Alternative written form: the traditional form of a simplified Chinese headword, or the hanja
+     * of a Korean one.
+     */
     val alt: String?,
     val definitionTags: String,
     val rules: String,
@@ -75,7 +80,8 @@ interface TermSource {
 
     fun findTermMeta(expressions: Collection<String>, language: Language): List<TermMetaRow>
 
-    fun findKanji(characters: Collection<String>): List<KanjiRow>
+    /** The entries of kanji dictionaries for [characters], from those for [language]. */
+    fun findKanji(characters: Collection<String>, language: Language): List<KanjiRow>
 }
 
 class TermMatch(
@@ -86,6 +92,10 @@ class TermMatch(
     /** Index of the text variant (0 = text as scanned) that matched. */
     val variant: Int,
     val byReading: Boolean,
+    /** Where in the scanned text the match starts. */
+    val start: Int = 0,
+    /** How unlikely this reading of the text is (Korean only). */
+    val cost: Int = 0,
 )
 
 class TermGroup(
@@ -103,10 +113,19 @@ class LookupResult(
     val text: String,
     val language: Language,
     val groups: List<TermGroup>,
+    /** The kanji of the word that was found, from kanji dictionaries; its hanja, in Korean. */
     val kanji: List<KanjiRow>,
+    /**
+     * Where in [text] the word that was found starts. 0 but for Korean, where the text can start
+     * before the character looked up: at the start of its word.
+     */
+    val matchStart: Int = 0,
+    /** The hanja of the word that was found, from the app's own table (Korean only). */
+    val hanja: List<HanjaEntry> = emptyList(),
 ) {
-    val matchLength: Int get() = groups.maxOfOrNull { it.sourceLength } ?: 0
-    val isEmpty: Boolean get() = groups.isEmpty() && kanji.isEmpty()
+    /** The length of the word that was found: the first group is the longest match. */
+    val matchLength: Int get() = groups.firstOrNull()?.sourceLength ?: 0
+    val isEmpty: Boolean get() = groups.isEmpty() && kanji.isEmpty() && hanja.isEmpty()
 
     companion object {
         fun empty(text: String, language: Language) = LookupResult(text, language, emptyList(), emptyList())

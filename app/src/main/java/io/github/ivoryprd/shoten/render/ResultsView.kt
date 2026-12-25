@@ -32,6 +32,7 @@ import android.widget.TextView
 import android.widget.Toast
 import io.github.ivoryprd.shoten.R
 import io.github.ivoryprd.shoten.dict.DictionaryDb
+import io.github.ivoryprd.shoten.lookup.Language
 import java.nio.ByteBuffer
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -68,7 +69,8 @@ class ResultsView(context: Context) : LinearLayout(context) {
         pendingGroups = groups.drop(initialGroups)
         if (pendingGroups.isNotEmpty()) addMoreButton()
         if (rendered.kanji.isNotEmpty()) {
-            addView(ui.text(context.getString(R.string.results_kanji), 12f * textScale, ui.muted).apply {
+            val title = if (rendered.result.language == Language.KOREAN) R.string.results_hanja else R.string.results_kanji
+            addView(ui.text(context.getString(title), 12f * textScale, ui.muted).apply {
                 setPadding(ui.dp(16), ui.dp(12), ui.dp(16), 0)
                 typeface = Typeface.DEFAULT_BOLD
             })
@@ -237,12 +239,12 @@ class ResultsView(context: Context) : LinearLayout(context) {
             setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(12))
         }
         row.addView(ui.text(k.character, 44f * textScale, ui.text).apply {
-            textLocale = Locale.JAPANESE
+            textLocale = k.locale
             setPadding(0, 0, ui.dp(14), 0)
             setOnLongClickListener { copy(k.character); true }
         })
         val column = LinearLayout(context).apply { orientation = VERTICAL }
-        column.addView(ui.text(k.body, 15f * textScale, ui.text).apply { textLocale = Locale.JAPANESE })
+        column.addView(ui.text(k.body, 15f * textScale, ui.text).apply { textLocale = k.locale })
         column.addView(ui.text(k.dictionaryTitle, 11f * textScale, ui.muted).apply { setPadding(0, ui.dp(4), 0, 0) })
         row.addView(column, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         return row

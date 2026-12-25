@@ -8,6 +8,7 @@ import io.github.ivoryprd.shoten.dict.DictionaryRepository
 import io.github.ivoryprd.shoten.dict.DictionaryUpdates
 import io.github.ivoryprd.shoten.dict.UpdateState
 import io.github.ivoryprd.shoten.dict.ImportState
+import io.github.ivoryprd.shoten.lookup.HanjaTable
 import io.github.ivoryprd.shoten.lookup.LookupEngine
 import io.github.ivoryprd.shoten.ocr.CharSuggestions
 import io.github.ivoryprd.shoten.ocr.GlyphRenderer
@@ -46,7 +47,7 @@ class ShotenApp : Application() {
         super.onCreate()
         prefs = Prefs(this)
         dictionaries = DictionaryRepository(File(filesDir, "dictionaries"))
-        lookupEngine = LookupEngine(dictionaries.termSource)
+        lookupEngine = LookupEngine(dictionaries.termSource, HanjaTable { assets.open("hanja.txt") })
         ocr = OcrEngine(prefs)
     }
 

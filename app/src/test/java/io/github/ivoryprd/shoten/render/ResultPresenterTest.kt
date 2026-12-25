@@ -5,6 +5,7 @@ import android.text.Spanned
 import android.view.View
 import io.github.ivoryprd.shoten.Prefs
 import io.github.ivoryprd.shoten.dict.importer.DictionaryMetadata
+import io.github.ivoryprd.shoten.lookup.HanjaTable
 import io.github.ivoryprd.shoten.lookup.Language
 import io.github.ivoryprd.shoten.lookup.LookupEngine
 import io.github.ivoryprd.shoten.testing.MemoryDictionary
@@ -87,6 +88,35 @@ class ResultPresenterTest {
         assertFalse(muted(start))
         assertFalse(muted(start + 2))
         assertTrue(muted(start + 4))
+    }
+
+    @Test
+    fun hanjaAreShownOverKoreanWords() {
+        val korean = MemoryDictionary("korean").apply {
+            term("공부하다", "공부하다", "工夫하다", "", "v", 399, "[\"study\"]", 1, "")
+            term("學校", "학교", null, "", "n", 399, "[\"school\"]", 2, "")
+            term("남한", "남한", "南韓國", "", "n", 399, "[\"South Korea\"]", 3, "")
+            finish(DictionaryMetadata("korean", "1", 3, Language.KOREAN, "en"))
+        }
+        val table = HanjaTable { "工\t장인 공\tlabor, work\t3\tB\n樂\t즐거울 락(낙), 즐길 락(낙) · 풍류 악\thappy\t15".byteInputStream() }
+        val engine = LookupEngine(MemoryTermSource(listOf(korean)), table)
+        val rendered = presenter.present(engine.lookup("공부했어요", Language.KOREAN))
+        val header = rendered.groups.first().header as Spanned
+        assertEquals("공부하다", header.toString())
+        // Its first two syllables have a hanja above them, and open it.
+        fun <T> texts(type: Class<T>) = header.getSpans(0, header.length, type).map { header.subSequence(header.getSpanStart(it), header.getSpanEnd(it)).toString() }
+        assertEquals(listOf("공", "부"), texts(RubySpan::class.java))
+        assertEquals(listOf("공", "부"), texts(ActionSpan::class.java))
+        header.getSpans(0, 1, ActionSpan::class.java).single().onClick(View(RuntimeEnvironment.getApplication()))
+        assertEquals(listOf("工"), opened)
+        assertEquals("labor, work\n장인 공\n3 strokes  ·  Taught in schools", rendered.kanji.single().body.toString().replace("\u2060", "").replace('\u00A0', ' '))
+        assertEquals("past › polite", rendered.groups.first().reasons.toString())
+
+        // A word in hanja has its reading above it, and hanja that don't fit go beside the word.
+        assertEquals("學校", presenter.present(engine.lookup("學校", Language.KOREAN)).groups.first().header.toString())
+        assertEquals("남한  南韓國", presenter.present(engine.lookup("남한", Language.KOREAN)).groups.first().header.toString())
+        val names = presenter.present(engine.lookupKanji("樂", Language.KOREAN)).kanji.single().body.toString()
+        assertTrue(names.replace("\u2060", "").replace('\u00A0', ' ').contains("즐거울 락(낙), 즐길 락(낙) · 풍류 악"))
     }
 
     @Test

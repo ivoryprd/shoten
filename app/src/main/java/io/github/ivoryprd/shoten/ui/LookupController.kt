@@ -8,6 +8,7 @@ import android.widget.Toast
 import io.github.ivoryprd.shoten.R
 import io.github.ivoryprd.shoten.ShotenApp
 import io.github.ivoryprd.shoten.lookup.Language
+import io.github.ivoryprd.shoten.lookup.LookupEngine
 import io.github.ivoryprd.shoten.lookup.LookupResult
 import io.github.ivoryprd.shoten.render.LinkHandler
 import io.github.ivoryprd.shoten.render.RenderedResult
@@ -41,8 +42,8 @@ class LookupController(
     private var presenter: ResultPresenter? = null
     private var presenterScale = 0f
     private var job: Job? = null
-    /** A lookup: of text, or of a single kanji in the kanji dictionaries. */
-    private data class Query(val text: String, val language: Language, val kanji: Boolean = false)
+    /** A lookup: of the text at a position, or of a single kanji (or hanja) in the kanji dictionaries. */
+    private data class Query(val text: String, val language: Language, val at: Int = 0, val kanji: Boolean = false)
 
     private val history = ArrayList<Query>()
     private var current: Query? = null
@@ -59,10 +60,10 @@ class LookupController(
         return ResultPresenter(ResultsView.theme(context, scale), app.prefs, this).also { presenter = it }
     }
 
-    /** Looks up [text]. A new top-level lookup clears the link history. */
-    fun lookup(text: String, language: Language) {
+    /** Looks up [text] at [at] (see [LookupEngine.lookup]). A new top-level lookup clears the link history. */
+    fun lookup(text: String, language: Language, at: Int = 0) {
         history.clear()
-        run(Query(text, language), nested = false, ResultsView.Transition.NONE)
+        run(Query(text, language, at), nested = false, ResultsView.Transition.NONE)
     }
 
     fun back(): Boolean {
@@ -84,7 +85,7 @@ class LookupController(
         job = scope.launch {
             val rendered: RenderedResult = try {
                 withContext(app.lookupDispatcher) {
-                    val result = if (query.kanji) app.lookupEngine.lookupKanji(text) else app.lookupEngine.lookup(text, language)
+                    val result = if (query.kanji) app.lookupEngine.lookupKanji(text, language) else app.lookupEngine.lookup(text, language, at = query.at)
                     presenter.present(result)
                 }
             } catch (e: CancellationException) {
@@ -94,12 +95,23 @@ class LookupController(
                 return@launch
             }
             if (rendered.result.isEmpty) {
-                view.showMessage(context.getString(R.string.no_results, rendered.result.text.ifEmpty { text }))
+                view.showMessage(context.getString(R.string.no_results, notFound(query, rendered.result)))
             } else {
                 view.bind(rendered, transition = transition)
             }
             listener.onResult(rendered.result, nested)
         }
+    }
+
+    /** What to say wasn't found: the text looked up; in Korean, only the word of it that was asked for. */
+    private fun notFound(query: Query, result: LookupResult): String {
+        if (query.language != Language.KOREAN || query.kanji) return result.text.ifEmpty { query.text }
+        val text = result.text
+        var from = query.at.coerceIn(0, text.length)
+        var to = from
+        while (from > 0 && !text[from - 1].isWhitespace()) from--
+        while (to < text.length && !text[to].isWhitespace()) to++
+        return text.substring(from, to).ifEmpty { text.trim() }
     }
 
     override fun onLookup(query: String) {
@@ -112,7 +124,7 @@ class LookupController(
         val cur = current ?: return
         if (cur.kanji && cur.text == character) return
         history.add(cur)
-        run(Query(character, Language.JAPANESE, kanji = true), nested = true)
+        run(Query(character, if (cur.language == Language.KOREAN) Language.KOREAN else Language.JAPANESE, kanji = true), nested = true)
     }
 
     override fun onOpenUrl(url: String) {

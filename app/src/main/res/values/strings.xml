@@ -9,8 +9,10 @@
     <string name="search_empty">Type a word above to look it up.</string>
     <string name="language_japanese">Japanese</string>
     <string name="language_chinese">Chinese</string>
+    <string name="language_korean">Korean</string>
     <string name="language_japanese_short">日本語</string>
     <string name="language_chinese_short">中文</string>
+    <string name="language_korean_short">한국어</string>
     <string name="setup_title">Use Shoten from any app</string>
     <string name="setup_assistant_done">Shoten is your digital assistant. Use the assist gesture in any app or game to look up words on screen.</string>
     <string name="setup_assistant_todo">Make Shoten your digital assistant to look up text on screen from any app or game.</string>
@@ -132,6 +134,7 @@
 
     <!-- Results -->
     <string name="results_kanji">Kanji</string>
+    <string name="results_hanja">Hanja</string>
     <string name="no_results">No results for “%1$s”.</string>
     <string name="lookup_failed">Lookup failed: %1$s</string>
 
