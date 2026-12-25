@@ -93,7 +93,11 @@ class OcrEngine(private val prefs: Prefs) {
         }
     }
 
-    /** What the recognizer that fits [image] best reads in it: the first of [scripts], or others if it is unsure. */
+    /**
+     * What the recognizer that fits [image] best reads in it: the first of [scripts], or others if
+     * it is unsure. If none makes sense of it, they look again without the colors: they can miss
+     * whole lines of heavy, outlined letters in bright ones (captions on videos).
+     */
     private suspend fun readScript(image: Bitmap, scripts: List<OcrScript>): ScriptChoice.Reading {
         val readings = ArrayList<ScriptChoice.Reading>()
         val left = scripts.toMutableList()
@@ -101,11 +105,8 @@ class OcrEngine(private val prefs: Prefs) {
         while (next != null) {
             val script = next
             left -= script
-            val start = System.nanoTime()
             try {
-                val text = process(image, script)
-                readings += ScriptChoice.Reading(script, convert(text, image.width, image.height))
-                Log.d(TAG, "$script OCR of ${image.width}x${image.height}: ${text.textBlocks.size} blocks in ${(System.nanoTime() - start) / 1_000_000} ms, ${readings.last().confidence} sure of its letters")
+                readings += read(image, script)
             } catch (e: OcrModelUnavailableException) {
                 // Not needed if what was read makes some sense.
                 if (readings.isEmpty() || (ScriptChoice.best(readings).confidence ?: 0f) < ScriptChoice.GIBBERISH) throw e
@@ -113,7 +114,26 @@ class OcrEngine(private val prefs: Prefs) {
             currentCoroutineContext().ensureActive()
             next = ScriptChoice.next(readings, left)
         }
+        if (ScriptChoice.best(readings).gibberish) {
+            val gray = LineSheet.gray(image)
+            try {
+                for (script in readings.map { it.script }) {
+                    readings += read(gray, script)
+                    currentCoroutineContext().ensureActive()
+                }
+            } finally {
+                gray.recycle()
+            }
+        }
         return ScriptChoice.best(readings)
+    }
+
+    private suspend fun read(image: Bitmap, script: OcrScript): ScriptChoice.Reading {
+        val start = System.nanoTime()
+        val text = process(image, script)
+        val reading = ScriptChoice.Reading(script, convert(text, image.width, image.height))
+        Log.d(TAG, "$script OCR of ${image.width}x${image.height}: ${text.textBlocks.size} blocks in ${(System.nanoTime() - start) / 1_000_000} ms, ${reading.confidence} sure of its letters")
+        return reading
     }
 
     private suspend fun process(image: Bitmap, script: OcrScript): Text = try {

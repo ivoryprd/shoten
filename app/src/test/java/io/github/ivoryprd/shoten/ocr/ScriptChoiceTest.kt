@@ -6,6 +6,7 @@ import io.github.ivoryprd.shoten.ocr.OcrScript.KOREAN
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -50,6 +51,28 @@ class ScriptChoiceTest {
         assertEquals(JAPANESE, ScriptChoice.next(listOf(japaneseAsKorean), listOf(JAPANESE, CHINESE)))
         assertNull(ScriptChoice.next(listOf(japaneseAsKorean, japaneseAsJapanese), listOf(CHINESE)))
         assertEquals(JAPANESE, ScriptChoice.best(listOf(japaneseAsKorean, japaneseAsJapanese)).script)
+    }
+
+    @Test
+    fun whatMakesNoSenseIsLookedAtAgain() {
+        // A caption in heavy outlined letters: in color two of eight lines were read, upside down.
+        val inColor = read(KOREAN, "물RRE" to 0.17f, "룸S2름2E 교9202" to 0.05f)
+        val inGray = read(KOREAN, "한코에서 친군를 만H0요!" to 0.15f, "강남구 역삼동" to 0.23f, "2026년 그2월 25일 금요일" to 0.42f)
+        assertTrue(inColor.gibberish)
+        assertSame(inGray, ScriptChoice.best(listOf(inColor, inGray)))
+        assertSame(koreanAsKorean, ScriptChoice.best(listOf(koreanAsKorean, inGray)))
+        assertTrue(japaneseAsKorean.gibberish)
+        assertFalse(koreanAsKorean.gibberish || japaneseAsJapanese.gibberish || chineseAsChinese.gibberish)
+        // Text in other letters alone makes sense if the recognizer is sure of it; no text might be missed text.
+        assertFalse(read(KOREAN, "Hello world" to 0.8f).gibberish)
+        assertTrue(read(KOREAN, "RRE S2" to 0.17f).gibberish)
+        assertTrue(read(KOREAN).gibberish)
+    }
+
+    @Test
+    fun theBetterOfTwoLooksCounts() {
+        val gray = read(CHINESE, "今天天气很好" to 0.7f)
+        assertSame(gray, ScriptChoice.best(listOf(read(JAPANESE, "今天" to 0.2f), read(CHINESE, "今天" to 0.2f), chineseAsJapanese, gray)))
     }
 
     @Test

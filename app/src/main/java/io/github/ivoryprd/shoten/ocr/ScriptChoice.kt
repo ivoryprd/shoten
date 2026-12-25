@@ -47,6 +47,13 @@ internal object ScriptChoice {
                 return all > 0 && unsure < UNSURE_SHARE * all && (confidence ?: 1f) >= SURE
             }
 
+        /** Whether what was read makes no sense, or nothing was. */
+        val gibberish: Boolean
+            get() {
+                val all = lines.flatMap { it.chars }.filter { it.text.isNotBlank() }
+                return all.isEmpty() || (confidence ?: (all.sumOf { it.confidence.toDouble() }.toFloat() / all.size)) < GIBBERISH
+            }
+
         /** Without kana (which Japanese text nearly always has), it is probably Chinese. */
         val looksChinese: Boolean get() = own.isNotEmpty() && own.none { Cjk.isKana(it.text.codePointAt(0)) }
     }
@@ -65,14 +72,14 @@ internal object ScriptChoice {
         }
     }
 
-    /** The one of the [readings] (which aren't empty) in the text's own language. */
+    /** The one of the [readings] (which aren't empty; there can be several with a script) in the text's own language. */
     fun best(readings: List<Reading>): Reading {
         val best = readings.maxBy { it.weight }
         if (best.script == OcrScript.KOREAN) return best
         // Both read most of each other's characters.
-        val chinese = readings.firstOrNull { it.script == OcrScript.CHINESE && it.weight > 0f }
-        val japanese = readings.firstOrNull { it.script == OcrScript.JAPANESE }
-        return if (chinese != null && japanese?.looksChinese == true) chinese else best
+        fun bestIn(script: OcrScript) = readings.filter { it.script == script }.maxByOrNull { it.weight }
+        val chinese = bestIn(OcrScript.CHINESE)?.takeIf { it.weight > 0f }
+        return if (chinese != null && bestIn(OcrScript.JAPANESE)?.looksChinese == true) chinese else best
     }
 
     /** The confidence from which on a reading is likely right, whatever the font. */

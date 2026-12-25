@@ -9,7 +9,7 @@
   <a href="https://github.com/ivoryprd/shoten/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ivoryprd/shoten?label=download&color=1a62d6"></a>
   <a href="https://github.com/ivoryprd/shoten/actions/workflows/build.yml"><img alt="Build" src="https://img.shields.io/github/actions/workflow/status/ivoryprd/shoten/build.yml?label=build"></a>
   <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?logo=android&logoColor=white">
-  <img alt="APK size" src="https://img.shields.io/badge/APK-1.2%20MB-555">
+  <img alt="APK size" src="https://img.shields.io/badge/APK-1.5%20MB-555">
 </p>
 
 <p align="center">
@@ -45,7 +45,7 @@ sliding over a word shows its dictionary entry.
   rendered natively.
 - **Also works without the assistant**: select text in any app and choose *Look up in Shoten*, share a
   screenshot or image to Shoten, or use the search box in the app.
-- **Lightweight**: no AndroidX, no WebView, no Compose. The standard APK is about 1.2 MB; lookups take a
+- **Lightweight**: no AndroidX, no WebView, no Compose. The standard APK is about 1.5 MB; lookups take a
   few milliseconds; OCR models are released from memory a few minutes after use.
 
 ## Installing
@@ -56,8 +56,8 @@ variants:
 
 | Variant | Size | OCR models |
 | --- | --- | --- |
-| `shoten-<version>.apk` (recommended) | ~1.2 MB | Downloaded by Google Play services on first use (needs Play services, as on every Pixel). |
-| `shoten-<version>-offline.apk` | ~45 MB | Bundled in the APK. Works on devices without Google Play services. |
+| `shoten-<version>.apk` (recommended) | ~1.5 MB | Downloaded by Google Play services on first use (needs Play services, as on every Pixel). |
+| `shoten-<version>-offline.apk` | ~46 MB | Bundled in the APK. Works on devices without Google Play services. |
 
 Newer releases install over older ones and keep your dictionaries. Only the latest release is kept.
 
@@ -92,8 +92,8 @@ assistant API, which is what the gesture falls back to once Circle to Search is 
 - Tap a cross-reference inside a definition to look it up; back returns to the previous result.
 - If a character was read wrong, tap it in the text at the top of the card (or tap ✎): Shoten suggests
   what it may be, comparing the character on the screen with every common kana and kanji (or hanzi, or
-  Hangul syllable), and puts the ones that make a dictionary word first (末来 → 未来). ⌫ deletes a stray character. The
-  lookup, the highlight and *Copy all text* use the corrected text.
+  Hangul syllable), and puts the ones that make a dictionary word first (末来 → 未来). ⌫ deletes a
+  stray character. The lookup, the highlight and *Copy all text* use the corrected text.
 - The chip at the top shows the language the screen is read in; tap it to pick 日本語, 中文 or 한국어
   yourself. In automatic mode Shoten finds it out from the text, among the languages you have
   dictionaries for.
@@ -110,7 +110,9 @@ assistant API, which is what the gesture falls back to once Circle to Search is 
   isn't taken for text.
 - Lines ML Kit is unsure of (unusual fonts, text on photos) are read again on their own: cut out, in
   gray and at the size ML Kit reads best, and, if it is still unsure, as outlined text with the
-  letters filled in. The reading it is surest of is kept, unless it has fewer characters.
+  letters filled in. The reading it is surest of is kept, unless it has fewer characters. If it makes no
+  sense of the screen at all, it reads it once more in gray, in which it finds the lines of bright,
+  heavily outlined captions that it can miss in color.
 - Tap outside the text, press back, or use the assist gesture again to close.
 
 Apps that block screenshots (banking apps, DRM-protected video) can't be read.

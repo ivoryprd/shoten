@@ -114,7 +114,8 @@ class CharFitTest {
 
     /**
      * A line of 40 px characters drawn as two strokes each in [colors] (null: an emoji there, a
-     * solid yellow and orange disk 48 px wide), from x = 20; the cells of the characters.
+     * solid yellow and orange disk 48 px wide; HEAVY: a thick yellow letter with a black outline),
+     * from x = 20; the cells of the characters.
      */
     private fun picture(colors: List<Int?>): Triple<IntArray, Int, List<Pair<Float, Float>>> {
         val w = 20 + colors.sumOf { if (it == null) 48 else if (it == PHONE) 56 else 40 } + 20
@@ -141,7 +142,11 @@ class CharFitTest {
                 continue
             }
             for (a in x + 4 until x + 36) for (b in 10 until 50) {
-                if ((a - x - 4) < 3 || (a - x) in 24..26 || b in 28..30) pixels[b * w + a] = color
+                if (color == HEAVY) {
+                    pixels[b * w + a] = if (a < x + 7 || a >= x + 33 || b < 13 || b >= 47) black else 0xFFFFEB3B.toInt()
+                } else if ((a - x - 4) < 3 || (a - x) in 24..26 || b in 28..30) {
+                    pixels[b * w + a] = color
+                }
             }
             cells += x.toFloat() to (x + 40).toFloat()
             x += 40
@@ -207,6 +212,37 @@ class CharFitTest {
             assertEquals("end of $i", cell.second, c.box!!.right, 5f)
         }
         assertEquals("の笑いす", CharFit.fit(line(0.9f), pixels, w, 60, 0, 0).text)
+    }
+
+    @Test
+    fun heavyLettersOfAnotherColorAreNotTakenForEmoji() {
+        // A caption with a word in thick yellow letters: as solid as emoji, but the recognizer read them.
+        val (pixels, w, cells) = picture(listOf(black, black, HEAVY, HEAVY, HEAVY, black))
+        val chars = "오늘주인공은".mapIndexed { i, c ->
+            val b = Box(cells[i].first + 3f, 10f, cells[i].second + 4f, 50f)
+            OcrChar(c.toString(), b, 0.4f, b)
+        }
+        val fitted = CharFit.fit(OcrLine(chars, Box(20f, 10f, w - 20f, 50f)), pixels, w, 60, 0, 0)
+        assertEquals("오늘주인공은", fitted.text)
+        fitted.chars.zip(cells).forEachIndexed { i, (c, cell) ->
+            assertEquals("start of $i", cell.first, c.box!!.left, 5f)
+            assertEquals("end of $i", cell.second, c.box!!.right, 5f)
+        }
+    }
+
+    @Test
+    fun aBoxStretchedOverAnEmojiDoesNotMakeItText() {
+        // 라면🍜먹자: the recognizer doesn't read the emoji, but its box of 면 reaches over it.
+        val (pixels, w, cells) = picture(listOf(black, black, null, black, black))
+        val chars = "라면먹자".mapIndexed { i, c ->
+            val b = Box(cells[i].first + if (i == 1) 10f else 0f, 10f, cells[i].second + if (i == 1) 46f else 0f, 50f)
+            OcrChar(c.toString(), b, 0.9f, b)
+        }
+        val fitted = CharFit.fit(OcrLine(chars, Box(20f, 10f, w - 20f, 50f)), pixels, w, 60, 0, 0)
+        fitted.chars.zip(cells).forEachIndexed { i, (c, cell) ->
+            assertEquals("start of $i", cell.first, c.box!!.left, 5f)
+            assertEquals("end of $i", cell.second, c.box!!.right, 5f)
+        }
     }
 
     @Test
@@ -327,7 +363,8 @@ class CharFitTest {
     }
 
     private companion object {
-        /** A narrow emoji, for [picture]. */
+        /** A narrow emoji and a thick outlined letter, for [picture]. */
         const val PHONE = 1
+        const val HEAVY = 2
     }
 }

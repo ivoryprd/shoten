@@ -52,6 +52,8 @@ class LookupController(
 
     private val history = ArrayList<Visit>()
     private var current: Query? = null
+
+    /** The results of [current], once they are shown. */
     private var shown: RenderedResult? = null
 
     val canGoBack: Boolean get() = history.isNotEmpty()
@@ -100,6 +102,7 @@ class LookupController(
     ) {
         val (text, language) = query
         current = query
+        shown = null
         job?.cancel()
         val presenter = presenter()
         job = scope.launch {

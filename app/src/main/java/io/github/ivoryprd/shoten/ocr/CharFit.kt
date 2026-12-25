@@ -27,7 +27,8 @@ internal object CharFit {
         if (boxed < (if (korean) 1 else 2) || width <= 2 || height <= 2) return line
         val ink = analyze(pixels, width, height, line, left, top) ?: return line
         val origin = if (line.vertical) top else left
-        if (boxed == 1) return if (ink.others.isEmpty() && ink.emoji.isEmpty()) trim(line, ink.profile, origin) else line
+        val emoji = ink.emoji.filterNot { isText(line, it.ink, origin) }
+        if (boxed == 1) return if (ink.others.isEmpty() && emoji.isEmpty()) trim(line, ink.profile, origin) else line
         if (ink.others.isNotEmpty()) {
             // A busy background (a photo, a gradient): of the measures of ink, the one whose gaps
             // are where the recognizer's boxes have their boundaries; none fitting, the boxes stay.
@@ -35,24 +36,44 @@ internal object CharFit {
             if (agreement < AGREEMENT) return line
             return fitTo(line, profile, origin, Excision(profile.size, emptyList()), emptyList(), plain = false)
         }
-        if (ink.emoji.isEmpty()) return fitTo(line, ink.profile, origin, Excision(ink.profile.size, emptyList()), emptyList())
+        if (emoji.isEmpty()) return fitTo(line, ink.profile, origin, Excision(ink.profile.size, emptyList()), emptyList())
         // Emoji aren't read, but their ink is there: they are cut out of the line, and what the
         // recognizer made of them (。 for 💰, say) is left out.
-        val excision = Excision(ink.profile.size, ink.emoji.map { it.cut })
+        val excision = Excision(ink.profile.size, emoji.map { it.cut })
         if (excision.kept.isEmpty()) return line
         val read = line.chars.filter { c ->
             // Where the recognizer itself put it: the boxes made from its pieces' are spread over the emoji too.
             val b = c.read ?: c.box ?: return@filter true
-            val a = (if (line.vertical) b.top else b.left) - origin
-            val z = (if (line.vertical) b.bottom else b.right) - origin
-            val covered = ink.emoji.sumOf { e -> max(0f, min(z, e.ink.last + 1f) - max(a, e.ink.first.toFloat())).toDouble() }.toFloat()
+            val covered = emoji.map { covered(b, it.ink, origin, line.vertical) }.sum()
             // On an emoji: a mark (。 for 💰), or anything the recognizer was unsure of (の for 😂).
-            val misread = (covered >= 0.6f * (z - a) && !c.text.any(Character::isLetterOrDigit)) ||
-                (covered >= 0.3f * (z - a) && c.confidence < DOUBTFUL)
+            val misread = (covered >= ON && !c.text.any(Character::isLetterOrDigit)) || (covered >= ON / 2 && c.confidence < DOUBTFUL)
             !misread
         }
         val kept = if (read.size == line.chars.size) line else OcrLine(read, line.box, forceVertical = line.vertical)
-        return fitTo(kept, FloatArray(excision.kept.size) { ink.profile[excision.kept[it]] }, origin, excision, ink.emoji.map { it.ink })
+        return fitTo(kept, FloatArray(excision.kept.size) { ink.profile[excision.kept[it]] }, origin, excision, emoji.map { it.ink })
+    }
+
+    /**
+     * Whether what looks like an emoji at [ink] (positions from [origin] on) is text after all, in
+     * heavy letters of another color than their outline or the rest of the line: if the recognizer
+     * has read as many characters there as it has room for. (Next to an emoji, which it doesn't
+     * read, it stretches a character's box over it: such boxes alone don't tell.)
+     */
+    private fun isText(line: OcrLine, ink: IntRange, origin: Int): Boolean {
+        val em = line.box?.let { if (line.vertical) it.width else it.height } ?: return false
+        val read = line.chars.filter { c ->
+            c.read != null && c.confidence >= DOUBTFUL && c.text.any(Character::isLetterOrDigit) && covered(c.read, ink, origin, line.vertical) >= ON
+        }
+        if (read.none { c -> c.read!!.let { if (line.vertical) it.height else it.width } <= STRETCHED * em }) return false
+        val room = read.map { if (isFullWidth(it.text)) 1f else HALF }.sum() * em
+        return ink.last - ink.first + 1 <= 1.5f * room
+    }
+
+    /** How much of [box] along the line is on [ink] (positions from [origin] on), as a share. */
+    private fun covered(box: Box, ink: IntRange, origin: Int, vertical: Boolean): Float {
+        val a = (if (vertical) box.top else box.left) - origin
+        val z = (if (vertical) box.bottom else box.right) - origin
+        return if (z <= a) 0f else max(0f, min(z, ink.last + 1f) - max(a, ink.first.toFloat())) / (z - a)
     }
 
     /** Whether [line] is a horizontal line of Korean text. */
@@ -686,6 +707,10 @@ internal object CharFit {
     private const val BEYOND = 0.5f
     private const val NOT_BACKGROUND = 24
     private const val SQRT3 = 1.7320508f
+    /** How much of a character's box is on an emoji (or what looks like one) for it to have been read there. */
+    private const val ON = 0.6f
+    /** How long a character's box is, in em, if it is stretched over something not read. */
+    private const val STRETCHED = 1.25f
     /** The recognizer's confidence below which a character on an emoji is taken to be the emoji misread. */
     private const val DOUBTFUL = 0.12f
     private const val SPACE = 0.3f

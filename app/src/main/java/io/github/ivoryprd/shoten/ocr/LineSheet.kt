@@ -137,6 +137,13 @@ internal class LineSheet private constructor(val bitmap: Bitmap, private val row
             return out
         }
 
+        private fun grayPaint() = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) }) }
+
+        /** A copy of [image] in gray. */
+        fun gray(image: Bitmap): Bitmap = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888).also {
+            Canvas(it).drawBitmap(image, 0f, 0f, grayPaint())
+        }
+
         /** Lays out [lines] (at most [ROWS]) of [image] on a sheet, or null if there is nothing to lay out. */
         fun create(image: Bitmap, lines: List<OcrLine>, look: Look = Look.GRAY): LineSheet? {
             val rows = ArrayList<Row>()
@@ -164,7 +171,7 @@ internal class LineSheet private constructor(val bitmap: Bitmap, private val row
             val bitmap = Bitmap.createBitmap(2 * PAD + width, 2 * PAD + (rows.size - 1) * ROW_PITCH + 2 * EM, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
             canvas.drawColor(Color.WHITE)
-            val gray = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) }) }
+            val gray = grayPaint()
             for (row in rows) {
                 val dst = RectF(row.left.toFloat(), row.top.toFloat(), row.left + row.crop.width() * row.scale, row.top + row.crop.height() * row.scale)
                 when (look) {
