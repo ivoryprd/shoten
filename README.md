@@ -13,9 +13,9 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/word.png" width="360" alt="Looking up 勉強: Jitendex entry with furigana, senses and examples, and its kanji below">
+  <img src="docs/images/word.png" width="360" align="top" alt="Looking up 勉強: Jitendex entry with furigana, senses and examples, and its kanji below">
   &nbsp;
-  <img src="docs/images/kanji.png" width="360" alt="The kanji 強 opened from the headword: meanings, readings, strokes, grade">
+  <img src="docs/images/korean.png" width="360" align="top" alt="Looking up 학교에서: the word 학교 with its hanja 學校 above it, the particle explained, and both hanja below">
 </p>
 
 Open Shoten with the assist gesture (holding the home button or the gesture handle, like Gemini or
@@ -33,9 +33,9 @@ sliding over a word shows its dictionary entry.
   (食べさせられなかった → 食べる, *causative › passive/potential › negative › past*), katakana and common
   OCR mistakes (コ一ヒ一 → コーヒー) are handled.
 - **Korean words taken apart**: tap anywhere in a word, and its particles, endings and irregular stems are
-  resolved (학교에서는 → 학교, *at, from › topic*; 도와주셨어요 → 도와주다, *honorific › past › polite*;
-  추워서 → 춥다). The **hanja** are shown over the word like furigana: tap one for its meanings and Korean
-  name (배울 학).
+  resolved (학교에서는 → 학교, *에서 at, from › 은/는 topic*; 도와주셨어요 → 도와주다, *honorific › past ›
+  polite*; 추워서 → 춥다). The **hanja** are shown over the word like furigana: tap one for its meanings
+  and Korean name (배울 학).
 - **Dictionaries**: one-tap download of [Jitendex](https://jitendex.org) (modern Japanese–English
   dictionary based on JMdict), [CC-CEDICT](https://cc-cedict.org) (Chinese–English, simplified and
   traditional headwords) and [KRDICT](https://krdict.korean.go.kr) (the Korean–English learners'
@@ -110,24 +110,24 @@ assistant API, which is what the gesture falls back to once Circle to Search is 
   isn't taken for text.
 - Lines ML Kit is unsure of (unusual fonts, text on photos) are read again on their own: cut out, in
   gray and at the size ML Kit reads best, and, if it is still unsure, as outlined text with the
-  letters filled in. The reading it is surest of is kept, unless it has fewer characters. If it makes no
-  sense of the screen at all, it reads it once more in gray, in which it finds the lines of bright,
-  heavily outlined captions that it can miss in color.
+  letters filled in. The reading it is surest of is kept (one with fewer characters only if it is much
+  surer). If it makes no sense of the screen at all, it reads it once more in gray, in which it finds
+  the lines of bright, heavily outlined captions that it can miss in color.
 - Tap outside the text, press back, or use the assist gesture again to close.
 
 Apps that block screenshots (banking apps, DRM-protected video) can't be read.
 
 ### Accuracy
 
-Measured on rendered Japanese and Chinese (simplified and traditional) test lines, read as the app
-reads a screenshot, tapping every character (the debug build's `BENCH` action):
+Measured on rendered Japanese, Chinese (simplified and traditional) and Korean test lines, read as the
+app reads a screenshot, tapping every character (the debug build's `BENCH` action):
 
-| Lines | Taps that select the character tapped (ja / zh) | Characters read right (ja / zh) |
+| Lines | Taps that select the character tapped (ja / zh / ko) | Characters read right (ja / zh / ko) |
 |---|---|---|
-| System fonts, with emoji, English and colored words | 98% / 97% | 97% / 91% |
-| Brush, display, pixel and handwriting-like fonts | 98% / 96% | 96% / 86% |
-| On photos, gradients, paper and bands; outlined or shadowed | 98% / 90% | 97% / 93% |
-| Those fonts on photos, outlined or shadowed | 86% / 92% | 82% / 89% |
+| System fonts, with emoji, English and colored words | 98% / 97% / 98% | 97% / 91% / 96% |
+| Brush, display, pixel and handwriting-like fonts | 98% / 96% / 96% | 96% / 86% / 91% |
+| On photos, gradients, paper and bands; outlined or shadowed | 98% / 91% / 99% | 97% / 93% / 92% |
+| Those fonts on photos, outlined or shadowed | 92% / 92% / 89% | 85% / 89% / 81% |
 
 Missed taps are mostly on characters ML Kit misreads, leaves out or adds.
 
@@ -143,6 +143,10 @@ screen checks weekly and says when there are updates); **Update** or **Update al
 updated with it). Japanese lookups then also show the kanji of the word found: meanings, on and kun
 readings (okurigana in gray), stroke count, school grade or jōyō/jinmeiyō, old JLPT level and frequency
 rank. Tap a kanji in a headword to open just that kanji; back returns to the word.
+
+<p align="center">
+  <img src="docs/images/kanji.png" width="360" alt="The kanji 強 opened from the headword: meanings, readings, strokes, grade">
+</p>
 
 **Get KRDICT** installs the learners' dictionary of the National Institute of Korean Language as
 [made into a Yomitan dictionary by Lyroxide](https://github.com/Lyroxide/yomitan-ko-dic): about 55,000
