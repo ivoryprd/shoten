@@ -299,4 +299,27 @@ class OcrResultTest {
         assertEquals("あベン", fix("あベン"))
         assertEquals("ペン", fix("ぺン"))
     }
+
+    @Test
+    fun niReadWithLatinLettersIsPutTogether() {
+        fun fix(text: String) = OcrResult.fixNi(text.map { OcrChar(it.toString(), null) }).joinToString("") { it.text }
+        assertEquals("공부하고 있습니다.", fix("공부하고 있습니I다."))
+        assertEquals("15,000원입니다.", fix("15,000원입LI다."))
+        assertEquals("늦었습니다", fix("늦었습L다"))
+        assertEquals("갔습니까?", fix("갔습L|까?"))
+        assertEquals("이 책은 어디에서", fix("이 책은 어디I에서"))
+        // Real Latin letters stay.
+        for (text in listOf("USB를", "LG전자", "비타민I가", "사이즈 L입니다", "컵L사이즈", "니 I다", "I", "L", "있습니I")) assertEquals(text, fix(text))
+
+        // The syllable takes the room of both.
+        val line = OcrResult.buildLine(
+            listOf("습니I다" to Box(0f, 0f, 150f, 40f)),
+            listOf(listOf("습" to Box(0f, 0f, 40f, 40f), "니" to Box(40f, 0f, 72f, 40f), "I" to Box(72f, 0f, 84f, 40f), "다" to Box(110f, 0f, 150f, 40f))),
+            confidences = listOf(listOf(0.9f, 0.7f, 0.1f, 0.9f)),
+        )
+        assertEquals("습니다", line.text)
+        assertEquals(0.7f, line.chars[1].confidence)
+        assertEquals(Box(40f, 0f, 84f, 40f), line.chars[1].read)
+        assertTrue(line.chars[1].box!!.right > line.chars[1].box!!.left + 30f)
+    }
 }

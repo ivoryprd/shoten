@@ -463,7 +463,7 @@ class OcrResult(val blocks: List<OcrBlock>, val width: Int, val height: Int) {
             }
         }
 
-        /** Converts half-width katakana to full width and merges separate voicing marks. */
+        /** Converts half-width katakana to full width, merges separate voicing marks and corrects typical misreadings. */
         private fun normalize(chars: List<OcrChar>): List<OcrChar> {
             val out = ArrayList<OcrChar>(chars.size)
             for (ch in chars) {
@@ -480,7 +480,7 @@ class OcrResult(val blocks: List<OcrBlock>, val width: Int, val height: Int) {
                 }
                 out.add(if (text.length == 1) OcrChar(Cjk.halfWidthKanaToFull(text[0]).toString(), ch.box, ch.confidence, ch.read) else ch)
             }
-            return fixHe(out)
+            return fixNi(fixHe(out))
         }
 
         /**
@@ -496,6 +496,34 @@ class OcrResult(val blocks: List<OcrBlock>, val width: Int, val height: Int) {
             val toHiragana = Cjk.isKatakana(c.text[0].code)
             if ((toHiragana && hiragana > 0 && katakana == 0) || (!toHiragana && katakana > 0 && hiragana == 0)) OcrChar(other, c.box, c.confidence, c.read) else c
         }
+
+        /**
+         * In heavy fonts, the Korean recognizer can read the last stroke of 니 and other syllables that
+         * end in ㅣ once more as a Latin letter (있습니I다), or 니 itself as L or LI (입LI다).
+         */
+        internal fun fixNi(chars: List<OcrChar>): List<OcrChar> {
+            if (chars.none { it.text == "L" || it.text in STROKES }) return chars
+            val out = ArrayList<OcrChar>(chars.size)
+            chars.forEachIndexed { i, c ->
+                // The syllable before, and the last of its letters.
+                val prev = out.lastOrNull()?.takeIf { Hangul.contains(it.text) }
+                val last = prev?.let { Hangul.letters(it.text).last() }
+                val after = chars.getOrNull(i + 1)?.text
+                val rest = if (after in STROKES) chars.getOrNull(i + 2)?.text else after
+                if (prev != null && c.text in STROKES && last == 'ㅣ' && after != null && Hangul.contains(after)) {
+                    val box = if (prev.box != null && c.box != null) prev.box.union(c.box) else prev.box ?: c.box
+                    val read = if (prev.read != null && c.read != null) prev.read.union(c.read) else prev.read ?: c.read
+                    out[out.size - 1] = OcrChar(prev.text, box, prev.confidence, read)
+                } else if (c.text == "L" && last == 'ㅂ' && (rest == "다" || rest == "까")) {
+                    out += OcrChar("니", c.box, c.confidence, c.read)
+                } else {
+                    out += c
+                }
+            }
+            return out
+        }
+
+        private val STROKES = setOf("I", "l", "|")
 
         private val HE = mapOf("へ" to "ヘ", "べ" to "ベ", "ぺ" to "ペ", "ヘ" to "へ", "ベ" to "べ", "ペ" to "ぺ")
     }
