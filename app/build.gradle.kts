@@ -107,10 +107,12 @@ dependencies {
 
     "standardImplementation"("com.google.android.gms:play-services-mlkit-text-recognition-japanese:16.0.1")
     "standardImplementation"("com.google.android.gms:play-services-mlkit-text-recognition-chinese:16.0.1")
+    "standardImplementation"("com.google.android.gms:play-services-mlkit-text-recognition-korean:16.0.1")
     "standardImplementation"("com.google.android.gms:play-services-base:18.11.1")
 
     "offlineImplementation"("com.google.mlkit:text-recognition-japanese:16.0.1")
     "offlineImplementation"("com.google.mlkit:text-recognition-chinese:16.0.1")
+    "offlineImplementation"("com.google.mlkit:text-recognition-korean:16.0.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.17")

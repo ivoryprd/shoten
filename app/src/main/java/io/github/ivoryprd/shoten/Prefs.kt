@@ -3,8 +3,17 @@ package io.github.ivoryprd.shoten
 import android.content.Context
 import io.github.ivoryprd.shoten.lookup.Language
 
-/** Which OCR script to use for the screen lookup. */
-enum class OcrMode { AUTO, JAPANESE, CHINESE }
+/** Which language screen text is read in: [AUTO] finds out which of those with dictionaries it is. */
+enum class OcrMode(val language: Language?) {
+    AUTO(null),
+    JAPANESE(Language.JAPANESE),
+    CHINESE(Language.CHINESE),
+    KOREAN(Language.KOREAN);
+
+    companion object {
+        fun of(language: Language) = entries.firstOrNull { it.language == language } ?: AUTO
+    }
+}
 
 class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -13,15 +22,15 @@ class Prefs(context: Context) {
         get() = runCatching { OcrMode.valueOf(sp.getString(KEY_OCR_MODE, null) ?: "") }.getOrDefault(OcrMode.AUTO)
         set(value) = sp.edit().putString(KEY_OCR_MODE, value.name).apply()
 
-    /** The language the user last switched to in the screen lookup (used by [OcrMode.AUTO]). */
+    /** The language of the last screen looked up, which [OcrMode.AUTO] goes by for the next. */
     var lastScreenLanguage: Language
         get() = Language.fromCode(sp.getString(KEY_LAST_LANGUAGE, "ja")).takeIf { it != Language.OTHER } ?: Language.JAPANESE
         set(value) = sp.edit().putString(KEY_LAST_LANGUAGE, value.code).apply()
 
-    /** Language for the in-app search box. */
-    var searchLanguage: Language
-        get() = Language.fromCode(sp.getString(KEY_SEARCH_LANGUAGE, "ja")).takeIf { it != Language.OTHER } ?: Language.JAPANESE
-        set(value) = sp.edit().putString(KEY_SEARCH_LANGUAGE, value.code).apply()
+    /** The language chosen for the in-app search box; null if none was (see [ShotenApp.searchLanguage]). */
+    var searchLanguage: Language?
+        get() = sp.getString(KEY_SEARCH_LANGUAGE, null)?.let { Language.fromCode(it) }?.takeIf { it != Language.OTHER }
+        set(value) = sp.edit().putString(KEY_SEARCH_LANGUAGE, value?.code).apply()
 
     /** Read screen text as vertical text (columns, right to left), as in manga and vertical novels. */
     var verticalText: Boolean

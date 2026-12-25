@@ -122,10 +122,16 @@ class GlyphRenderer {
     fun ink(text: String, language: Language, vertical: Boolean): FloatArray {
         bitmap.eraseColor(Color.TRANSPARENT)
         // Kanji and hanzi differ in their details; the locale picks the forms.
-        paint.textLocale = if (language == Language.CHINESE) Locale.CHINESE else Locale.JAPANESE
+        paint.textLocale = when (language) {
+            Language.CHINESE -> Locale.CHINESE
+            Language.KOREAN -> Locale.KOREAN
+            else -> Locale.JAPANESE
+        }
         paint.fontFeatureSettings = if (vertical) "'vert'" else null
-        // CJK fonts put the em box from 0.88 em above the baseline to 0.12 em below: centered.
-        canvas.drawText(text, size / 2f, size / 2f + 0.38f * GlyphFeatures.EM, paint)
+        // CJK fonts put the em box from 0.88 em above the baseline to 0.12 em below: centered. The
+        // recognizer's boxes of Korean text are around its ink instead, which is a little lower.
+        val baseline = if (language == Language.KOREAN) 0.35f else 0.38f
+        canvas.drawText(text, size / 2f, size / 2f + baseline * GlyphFeatures.EM, paint)
         buffer.rewind()
         bitmap.copyPixelsToBuffer(buffer)
         val rowBytes = bitmap.rowBytes

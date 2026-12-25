@@ -13,6 +13,7 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
+import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import io.github.ivoryprd.shoten.Prefs
 import io.github.ivoryprd.shoten.lookup.Language
 import kotlinx.coroutines.CancellationException
@@ -24,10 +25,8 @@ import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-enum class OcrScript { JAPANESE, CHINESE }
-
-/** Thrown when the OCR model is not available yet (it is being downloaded by Play services). */
-class OcrModelUnavailableException(cause: Throwable) : Exception(cause.message, cause)
+/** Thrown when the OCR model for [script] is not available yet (it is being downloaded by Play services). */
+class OcrModelUnavailableException(val script: OcrScript, cause: Throwable) : Exception(cause.message, cause)
 
 /**
  * On-device text recognition with ML Kit. Recognizers are kept loaded for a while after use so
@@ -44,15 +43,23 @@ class OcrEngine(private val prefs: Prefs) {
             when (script) {
                 OcrScript.JAPANESE -> TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
                 OcrScript.CHINESE -> TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+                OcrScript.KOREAN -> TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
             }
         }
     }
 
+    /** The text recognized, and the [script] it turned out to be in. */
+    class Recognized(val script: OcrScript, val result: OcrResult)
+
+    suspend fun recognize(bitmap: Bitmap, script: OcrScript, vertical: Boolean = false): OcrResult =
+        recognize(bitmap, listOf(script), vertical).result
+
     /**
-     * Recognizes the text in [bitmap]. With [vertical], text is read as vertical text (columns,
-     * top to bottom and right to left) as far as it looks like it: see [readVertical].
+     * Recognizes the text in [bitmap] with the one of the recognizers for [scripts] that fits it
+     * (see [ScriptChoice]); the first is the likeliest. With [vertical], text is read as vertical
+     * text (columns, top to bottom and right to left) as far as it looks like it: see [readVertical].
      */
-    suspend fun recognize(bitmap: Bitmap, script: OcrScript, vertical: Boolean = false): OcrResult {
+    suspend fun recognize(bitmap: Bitmap, scripts: List<OcrScript>, vertical: Boolean = false): Recognized {
         begin()
         try {
             val input = if (bitmap.config == Bitmap.Config.HARDWARE) {
@@ -61,24 +68,22 @@ class OcrEngine(private val prefs: Prefs) {
                 bitmap
             }
             try {
-                val start = System.nanoTime()
-                val text = process(input, script)
-                currentCoroutineContext().ensureActive()
-                Log.d(TAG, "$script OCR of ${bitmap.width}x${bitmap.height}: ${text.textBlocks.size} blocks in ${(System.nanoTime() - start) / 1_000_000} ms")
-                val read = rereadUnsure(input, convert(text, bitmap.width, bitmap.height), script)
+                val first = readScript(input, scripts)
+                val script = first.script
+                val read = rereadUnsure(input, first.result, script)
                 val result = fitChars(read, input)
                 // Vertical text the recognizer found is read again column by column (it misreads
                 // much of it); with [vertical], text around any line is.
                 val columns = result.blocks.any { b -> b.lines.any { it.vertical && it.chars.count { c -> c.text.isNotBlank() } >= 3 } }
-                if (!vertical && !columns) return result
+                if (!vertical && !columns) return Recognized(script, result)
                 return try {
-                    readVertical(input, result, script, onlyColumns = !vertical)
+                    Recognized(script, readVertical(input, result, script, onlyColumns = !vertical))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     // The text as first read is still worth showing.
                     Log.w(TAG, "Reading vertical text failed", e)
-                    result
+                    Recognized(script, result)
                 }
             } finally {
                 if (input !== bitmap) input.recycle()
@@ -88,10 +93,33 @@ class OcrEngine(private val prefs: Prefs) {
         }
     }
 
+    /** What the recognizer that fits [image] best reads in it: the first of [scripts], or others if it is unsure. */
+    private suspend fun readScript(image: Bitmap, scripts: List<OcrScript>): ScriptChoice.Reading {
+        val readings = ArrayList<ScriptChoice.Reading>()
+        val left = scripts.toMutableList()
+        var next: OcrScript? = scripts.first()
+        while (next != null) {
+            val script = next
+            left -= script
+            val start = System.nanoTime()
+            try {
+                val text = process(image, script)
+                readings += ScriptChoice.Reading(script, convert(text, image.width, image.height))
+                Log.d(TAG, "$script OCR of ${image.width}x${image.height}: ${text.textBlocks.size} blocks in ${(System.nanoTime() - start) / 1_000_000} ms, ${readings.last().confidence} sure of its letters")
+            } catch (e: OcrModelUnavailableException) {
+                // Not needed if what was read makes some sense.
+                if (readings.isEmpty() || (ScriptChoice.best(readings).confidence ?: 0f) < ScriptChoice.GIBBERISH) throw e
+            }
+            currentCoroutineContext().ensureActive()
+            next = ScriptChoice.next(readings, left)
+        }
+        return ScriptChoice.best(readings)
+    }
+
     private suspend fun process(image: Bitmap, script: OcrScript): Text = try {
         recognizer(script).process(InputImage.fromBitmap(image, 0)).await()
     } catch (e: MlKitException) {
-        if (e.errorCode == MlKitException.UNAVAILABLE) throw OcrModelUnavailableException(e)
+        if (e.errorCode == MlKitException.UNAVAILABLE) throw OcrModelUnavailableException(script, e)
         throw e
     }
 
@@ -139,7 +167,7 @@ class OcrEngine(private val prefs: Prefs) {
         val blocks = ArrayList<OcrBlock>()
         val replaced = ArrayList<VerticalLayout.Column>()
         var regions = 0
-        val judge = Judge(image, if (script == OcrScript.CHINESE) Language.CHINESE else Language.JAPANESE)
+        val judge = Judge(image, script.language)
         val nativeColumns = firstLines.filter { it.vertical }
         for (columns in found) {
             val lines = columns.sortedByDescending { it.box.right }.mapNotNull { column ->

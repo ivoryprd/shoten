@@ -1,6 +1,7 @@
 package io.github.ivoryprd.shoten.ocr
 
 import io.github.ivoryprd.shoten.util.Cjk
+import io.github.ivoryprd.shoten.util.Hangul
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -17,8 +18,9 @@ data class LineRef(val block: Int, val line: Int)
  * its own, for example when the lines are far apart or furigana sits between them. So besides
  * lines that follow each other in a block, lines of different blocks are joined when they look
  * like a wrapped paragraph: text of the same size and script, close together, aligned at the
- * start (or centered), the first line reaching about as far as the next one and not ending a
- * sentence. Furigana (small text right above a line or beside a column) is never joined.
+ * start (or centered), the first line reaching about as far as the next one (for Korean: or so far
+ * that the next word doesn't fit) and not ending a sentence. Furigana (small text right above a line
+ * or beside a column) is never joined.
  */
 internal object TextFlow {
     fun successors(blocks: List<OcrBlock>): Map<LineRef, LineRef> {
@@ -49,9 +51,9 @@ internal object TextFlow {
         val vertical = line.vertical
 
         /**
-         * The size of the text (an em): the size of its Chinese or Japanese characters' cells, or
-         * else the height of a horizontal line or the width of a vertical one. (The ink of a line
-         * is less reliable: kana are smaller than kanji.)
+         * The size of the text (an em): the size of its Chinese, Japanese or Korean characters'
+         * cells, or else the height of a horizontal line or the width of a vertical one. (The ink of
+         * a line is less reliable: kana are smaller than kanji.)
          */
         val size: Float = line.chars
             .filter { it.box != null && it.text.isNotEmpty() && isFullWidthCjk(it.text.codePointAt(0)) }
@@ -67,14 +69,22 @@ internal object TextFlow {
         val start = if (vertical) box.top else box.left
         val end = if (vertical) box.bottom else box.right
 
-        val cjk = Cjk.codePoints(line.text).any { Cjk.isJapanese(it) }
+        val korean = Hangul.contains(line.text)
+        val cjk = korean || Cjk.codePoints(line.text).any { Cjk.isJapanese(it) }
+
+        /** How long the line's first word is (up to a space). */
+        val firstWord: Float
+            get() {
+                val word = line.chars.dropWhile { it.text.isBlank() }.takeWhile { it.text.isNotBlank() }.mapNotNull { it.box }
+                return word.reduceOrNull { a, b -> a.union(b) }?.let { if (vertical) it.height else it.width } ?: 0f
+            }
     }
 
     private class Link(val from: Item, val to: Item, val sameBlock: Boolean) {
         val gap = to.crossStart - from.crossEnd
     }
 
-    private fun isFullWidthCjk(cp: Int) = Cjk.isHan(cp) || cp in 0x3040..0x30FF
+    private fun isFullWidthCjk(cp: Int) = Cjk.isHan(cp) || cp in 0x3040..0x30FF || Hangul.isSyllable(cp)
 
     /** Whether [r] is furigana of [m]: much smaller text right above it (or right of a column). */
     private fun isRuby(r: Item, m: Item): Boolean {
@@ -113,7 +123,7 @@ internal object TextFlow {
             gap >= -0.3f * size && gap <= 1.8f * size && // Games often space lines widely.
             a.cjk == b.cjk &&
             aligned &&
-            a.end >= b.end - 1.5f * size &&
+            (a.end >= b.end - 1.5f * size || a.korean && b.korean && a.end + b.firstWord + 0.5f * size >= b.end) &&
             a.line.text.trimEnd().lastOrNull()?.let { it in SENTENCE_ENDS } != true
     }
 

@@ -4,6 +4,6 @@
         <!-- Ask Google Play services to download the OCR models when the app is installed. -->
         <meta-data
             android:name="com.google.mlkit.vision.DEPENDENCIES"
-            android:value="ocr_japanese,ocr_chinese" />
+            android:value="ocr_japanese,ocr_chinese,ocr_korean" />
     </application>
 </manifest>

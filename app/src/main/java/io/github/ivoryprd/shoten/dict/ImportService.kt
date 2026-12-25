@@ -171,7 +171,8 @@ class ImportService : Service() {
         val file = File(cacheDir, "download-" + System.nanoTime())
         runJob(label) {
             progress.onProgress(-1f, getString(R.string.import_downloading, label))
-            DictionaryInstaller.download(url, file, progress, getString(R.string.import_downloading, label))
+            val address = if (url == Krdict.LATEST_URL) Krdict.newestUrl { DictionaryInstaller.fetchText(it) } else url
+            DictionaryInstaller.download(address, file, progress, getString(R.string.import_downloading, label))
             progress.onProgress(0f, getString(R.string.import_importing, label))
             installFile(file, label, replaceId)
         }

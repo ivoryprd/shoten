@@ -95,7 +95,10 @@ class LookupController(
                 return@launch
             }
             if (rendered.result.isEmpty) {
-                view.showMessage(context.getString(R.string.no_results, notFound(query, rendered.result)))
+                view.showMessage(
+                    context.getString(R.string.no_results, notFound(query, rendered.result)) +
+                        if (app.dictionaries.hasDictionaries(language)) "" else "\n" + context.getString(R.string.no_dictionary, context.getString(language.englishName)),
+                )
             } else {
                 view.bind(rendered, transition = transition)
             }

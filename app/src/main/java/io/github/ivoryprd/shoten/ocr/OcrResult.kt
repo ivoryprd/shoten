@@ -1,6 +1,7 @@
 package io.github.ivoryprd.shoten.ocr
 
 import io.github.ivoryprd.shoten.util.Cjk
+import io.github.ivoryprd.shoten.util.Hangul
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -65,11 +66,13 @@ data class CharPosition(val block: Int, val line: Int, val char: Int)
 /**
  * Text to scan from a tapped character, with the [positions] of its characters in the result
  * and their [offsets] in the text (they can differ: Latin words on separate lines get a space).
+ * The tapped character is at [at] in the text: what is before it is the start of its word, in
+ * languages with spaces between words.
  */
-class ScanText(val text: String, val positions: List<CharPosition>, val offsets: IntArray) {
-    /** Positions of the characters covered by the first [length] UTF-16 units of [text]. */
-    fun positionsCovering(length: Int): List<CharPosition> =
-        positions.filterIndexed { i, _ -> offsets[i] < length }
+class ScanText(val text: String, val positions: List<CharPosition>, val offsets: IntArray, val at: Int = 0) {
+    /** Positions of the characters in the [length] UTF-16 units of [text] from [start] on. */
+    fun positionsCovering(length: Int, start: Int = 0): List<CharPosition> =
+        positions.filterIndexed { i, _ -> offsets[i] in start until start + length }
 }
 
 class OcrResult(val blocks: List<OcrBlock>, val width: Int, val height: Int) {
@@ -105,6 +108,9 @@ class OcrResult(val blocks: List<OcrBlock>, val width: Int, val height: Int) {
     /** For every line, the line its text continues on when it wraps (see [TextFlow]). */
     private val successors: Map<LineRef, LineRef> by lazy { TextFlow.successors(blocks) }
 
+    /** The opposite of [successors]. */
+    private val predecessors: Map<LineRef, LineRef> by lazy { successors.entries.associate { (line, next) -> next to line } }
+
     /** The line whose text continues [line]'s text (the next line of a wrapped paragraph), or null. */
     fun nextLine(line: LineRef): LineRef? = successors[line]
 
@@ -138,41 +144,95 @@ class OcrResult(val blocks: List<OcrBlock>, val width: Int, val height: Int) {
      * The text from [start] on, continuing on the next lines where the text wraps (see [nextLine]),
      * limited to [maxChars] characters. Lines are joined without a separator, which suits Chinese
      * and Japanese; Latin words get a space between them.
+     *
+     * With [words], for languages with spaces between words (Korean), the text is from the start of
+     * the word at [start] on, and what is before [start] doesn't count towards [maxChars]. Lines are
+     * joined with a space, or with a line break if they may wrap in the middle of a word.
      */
-    fun scanText(start: CharPosition, maxChars: Int): ScanText {
-        var ref = LineRef(start.block, start.line)
+    fun scanText(start: CharPosition, maxChars: Int, words: Boolean = false): ScanText {
+        val from = if (words) wordStart(start) else start
+        var ref = LineRef(from.block, from.line)
         var line = lineAt(ref) ?: return ScanText("", emptyList(), IntArray(0))
         val sb = StringBuilder()
         val positions = ArrayList<CharPosition>()
         val offsets = ArrayList<Int>()
         val visited = hashSetOf(ref)
-        var ci = start.char
-        while (positions.size < maxChars) {
+        var ci = from.char
+        var at = if (from == start) 0 else -1
+        var count = 0
+        while (count < maxChars) {
             if (ci >= line.chars.size) {
                 val next = successors[ref]?.takeIf { visited.add(it) } ?: break
-                line = lineAt(next) ?: break
+                val nextLine = lineAt(next) ?: break
+                val last = sb.lastOrNull()
+                val first = nextLine.text.firstOrNull()
+                if (last != null && first != null) {
+                    if (words) sb.append(if (hasRoom(ref, next)) ' ' else '\n') else if (isSpaced(last) && isSpaced(first)) sb.append(' ')
+                }
+                line = nextLine
                 ref = next
                 ci = 0
-                val last = sb.lastOrNull()
-                val first = line.text.firstOrNull()
-                if (last != null && first != null && isSpaced(last) && isSpaced(first)) sb.append(' ')
                 continue
             }
             val ch = line.chars[ci]
+            val position = CharPosition(ref.block, ref.line, ci)
+            if (position == start) at = sb.length
             offsets.add(sb.length)
-            positions.add(CharPosition(ref.block, ref.line, ci))
+            positions.add(position)
             sb.append(ch.text)
             ci++
+            if (at >= 0) count++
         }
-        return ScanText(sb.toString(), positions, offsets.toIntArray())
+        return ScanText(sb.toString(), positions, offsets.toIntArray(), at.coerceAtLeast(0))
+    }
+
+    /** The start of the word that the character at [position] is in, which can be on the line before. */
+    private fun wordStart(position: CharPosition): CharPosition {
+        fun isWord(c: OcrChar?) = c != null && c.text.isNotEmpty() && Character.isLetterOrDigit(c.text.codePointAt(0))
+        if (!isWord(charAt(position))) return position
+        var start = position
+        repeat(MAX_WORD) {
+            val before = if (start.char > 0) {
+                start.copy(char = start.char - 1)
+            } else {
+                val line = LineRef(start.block, start.line)
+                val previous = predecessors[line]?.takeIf { !hasRoom(it, line) } ?: return start
+                CharPosition(previous.block, previous.line, (lineAt(previous)?.chars?.lastIndex ?: return start))
+            }
+            if (!isWord(charAt(before))) return start
+            start = before
+        }
+        return start
+    }
+
+    /**
+     * Whether another syllable would have fitted on [line], whose text continues on the [next] one:
+     * then it doesn't wrap in the middle of a word.
+     */
+    private fun hasRoom(line: LineRef, next: LineRef): Boolean {
+        fun end(ref: LineRef) = lineAt(ref)?.let { l -> l.box?.let { if (l.vertical) it.bottom else it.right } }
+        val first = lineAt(next)?.chars?.firstOrNull { it.text.isNotBlank() } ?: return false
+        // Latin words and numbers don't wrap at any character.
+        if (!Hangul.isHangul(first.text.codePointAt(0))) return false
+        val size = first.box?.let { if (lineAt(next)?.vertical == true) it.height else it.width } ?: return false
+        // The lines of the paragraph reach as far as the longest one.
+        val paragraph = generateSequence(line) { predecessors[it] }.take(MAX_LINES) + generateSequence(next) { successors[it] }.take(MAX_LINES)
+        return paragraph.mapNotNull(::end).max() - (end(line) ?: return false) > ROOM * size
     }
 
     companion object {
+        /** How many characters a word can have before the one tapped, and a paragraph lines around one. */
+        private const val MAX_WORD = 16
+        private const val MAX_LINES = 40
+
+        /** How much room, in syllables, a line must have at its end for one more. */
+        private const val ROOM = 1.2f
+
         /**
          * Builds a line from recognized pieces (words/elements), using per-character boxes
          * ([symbols]) where they are plausible and else splitting a piece's box evenly, merging
-         * half-width voicing marks, and inserting spaces between Latin words. [lineBox] is the
-         * recognizer's box of the whole line, if known; [confidences], the recognizer's of the
+         * half-width voicing marks, and inserting spaces between Latin or Korean words. [lineBox] is
+         * the recognizer's box of the whole line, if known; [confidences], the recognizer's of the
          * characters of [symbols].
          */
         fun buildLine(
@@ -199,7 +259,10 @@ class OcrResult(val blocks: List<OcrBlock>, val width: Int, val height: Int) {
                 if (chars.isNotEmpty() && pieceChars.isNotEmpty()) {
                     val prev = chars.last().text.lastOrNull()
                     val next = pieceChars.first().text.firstOrNull()
-                    if (prev != null && next != null && isSpaced(prev) && isSpaced(next)) chars.add(OcrChar(" ", null))
+                    // (Pieces of Korean text are words, with a space between them whatever is next to it.)
+                    if (prev != null && next != null && (isSpaced(prev) && isSpaced(next) || Hangul.isHangul(prev.code) || Hangul.isHangul(next.code))) {
+                        chars.add(OcrChar(" ", null))
+                    }
                 }
                 chars.addAll(pieceChars)
             }
@@ -234,12 +297,15 @@ class OcrResult(val blocks: List<OcrBlock>, val width: Int, val height: Int) {
          * so the characters are fitted into the piece's box instead: full-width characters take one
          * em and half-width ones half an em, and punctuation with its ink at one side of its cell
          * (「。) reaches past the box. ML Kit's widths tell full-width Latin characters from
-         * half-width ones (it reports both as ASCII). Returns null if the text doesn't fit.
+         * half-width ones (it reports both as ASCII). Korean words are fitted the same way, a syllable
+         * taking one em, but have the proportional punctuation of Latin text. Returns null if the
+         * text doesn't fit.
          */
         private fun fitCjkCells(text: String, box: Box, symbols: List<Pair<String, Box?>>?): List<OcrChar>? {
             val cps = Cjk.codePoints(text).map { String(Character.toChars(it)) }.toList()
             if (cps.size < 2) return null
             val vertical = box.height > box.width * 1.5f
+            val korean = cps.any { Hangul.isHangul(it.codePointAt(0)) }
             val sized = symbols?.takeIf { it.size == cps.size }
             val widths = sized?.map { (_, b) -> b?.let { if (vertical) it.height else it.width } }
             // How far each character is from the next: the width of proportional Latin letters
@@ -279,6 +345,7 @@ class OcrResult(val blocks: List<OcrBlock>, val width: Int, val height: Int) {
                             latinWidth(pitches?.get(i), typical)
                         }
                     }
+                    korean -> koreanWidth(cps[i])
                     Character.isLetterOrDigit(cp) -> 0.5f
                     else -> 1f // Punctuation in CJK text is usually full width.
                 }
@@ -290,7 +357,7 @@ class OcrResult(val blocks: List<OcrBlock>, val width: Int, val height: Int) {
                     weights[end] = weights[neighbor]
                     measured[end] = measured[neighbor]
                 }
-                if (isAsciiPunctuation(cps[end]) && isAsciiAlphanumeric(cps[neighbor])) {
+                if (!korean && isAsciiPunctuation(cps[end]) && isAsciiAlphanumeric(cps[neighbor])) {
                     weights[end] = if (typical != null) latinWidth(widths?.getOrNull(end), typical) else 0.5f
                     widths?.getOrNull(end)?.let { if (typical != null) measured[end] = it }
                 }
@@ -301,8 +368,8 @@ class OcrResult(val blocks: List<OcrBlock>, val width: Int, val height: Int) {
             // characters after its Latin letters' widths in pixels.
             if (typical != null) {
                 val latin = measured.filter { !it.isNaN() }.sum()
-                val blank = (if (measured.first().isNaN()) weights.first() * leadingBlank(cps.first()) else 0f) +
-                    (if (measured.last().isNaN()) weights.last() * trailingBlank(cps.last()) else 0f)
+                val blank = (if (measured.first().isNaN()) weights.first() * leadingBlank(cps.first(), korean) else 0f) +
+                    (if (measured.last().isNaN()) weights.last() * trailingBlank(cps.last(), korean) else 0f)
                 val full = weights.indices.filter { measured[it].isNaN() }.sumOf { weights[it].toDouble() }.toFloat() - blank
                 val em = ((if (vertical) box.height else box.width) - latin) / full
                 // Only wider: where a Latin word meets CJK text, its last letter's width takes up
@@ -312,8 +379,8 @@ class OcrResult(val blocks: List<OcrBlock>, val width: Int, val height: Int) {
                     for (i in weights.indices) if (!measured[i].isNaN()) weights[i] = latinWidth(measured[i], em)
                 }
             }
-            val lead = weights.first() * leadingBlank(cps.first())
-            val trail = weights.last() * trailingBlank(cps.last())
+            val lead = weights.first() * leadingBlank(cps.first(), korean)
+            val trail = weights.last() * trailingBlank(cps.last(), korean)
             val units = weights.sum() - lead - trail
             if (units <= 0f) return null
             val em = (if (vertical) box.height else box.width) / units
@@ -334,13 +401,23 @@ class OcrResult(val blocks: List<OcrBlock>, val width: Int, val height: Int) {
 
         private fun isAsciiPunctuation(s: String) = s.length == 1 && s[0].code in 0x21..0x7E && !s[0].isLetterOrDigit()
 
+        /** The width of a character in Korean text that isn't Hangul, in widths of a syllable. */
+        private fun koreanWidth(s: String): Float = when (s.codePointAt(0)) {
+            '.'.code, ','.code, ':'.code, ';'.code, '\''.code, '!'.code, '|'.code, '·'.code, '‘'.code, '’'.code -> 0.32f
+            '('.code, ')'.code, '['.code, ']'.code, '-'.code, '/'.code, '*'.code, 'i'.code, 'l'.code, 'I'.code -> 0.38f
+            '"'.code, '“'.code, '”'.code, '?'.code -> 0.5f
+            '…'.code, '%'.code, '@'.code -> 1f
+            else -> if (s.codePointAt(0) < 0x2E80) 0.6f else 1f
+        }
+
         /** The empty part of a character's cell before its ink, in em. */
-        private fun leadingBlank(s: String): Float = if (s in OPENING) 0.6f else 0f
+        private fun leadingBlank(s: String, korean: Boolean): Float = if (s in OPENING && !(korean && s[0].code < 0x2E80)) 0.6f else 0f
 
         /** The empty part of a character's cell after its ink, in em. */
-        private fun trailingBlank(s: String): Float = when (s) {
-            in CLOSING -> 0.65f
-            in CENTERED -> 0.3f
+        private fun trailingBlank(s: String, korean: Boolean): Float = when {
+            korean && s[0].code < 0x2E80 -> 0f
+            s in CLOSING -> 0.65f
+            s in CENTERED -> 0.3f
             else -> 0f
         }
 

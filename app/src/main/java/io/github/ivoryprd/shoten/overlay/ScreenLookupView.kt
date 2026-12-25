@@ -47,7 +47,10 @@ import io.github.ivoryprd.shoten.ocr.OcrScript
 import io.github.ivoryprd.shoten.ocr.ScanText
 import io.github.ivoryprd.shoten.render.ResultsView
 import io.github.ivoryprd.shoten.ui.LookupController
-import io.github.ivoryprd.shoten.util.Cjk
+import io.github.ivoryprd.shoten.ui.englishName
+import io.github.ivoryprd.shoten.ui.ownName
+import io.github.ivoryprd.shoten.ui.setMenuArrow
+import io.github.ivoryprd.shoten.ui.showLanguageMenu
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -98,6 +101,8 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
     private val ocrResults = HashMap<Pair<OcrScript, Boolean>, OcrResult>()
     private var vertical = false
     private var language = Language.JAPANESE
+    /** The languages the text may be in, the likeliest first; only one once it is known or chosen. */
+    private var languages = listOf(Language.JAPANESE)
     private var scan: ScanText? = null
     private var scanStart: CharPosition? = null
     private var cardHiding = false
@@ -146,7 +151,7 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
             openCorrection(s.offsets.indexOfLast { it <= offset }.coerceAtLeast(0))
         }
         editButton = ui.iconButton(R.drawable.ic_edit, context.getString(R.string.action_correct_text)) {
-            if (correctionPanel.visibility == VISIBLE) closeCorrection() else openCorrection(0)
+            if (correctionPanel.visibility == VISIBLE) closeCorrection() else openCorrection(scan?.let { s -> s.offsets.indexOfFirst { it >= s.at } } ?: 0)
         }
         editButton.visibility = GONE
         headerRow.addView(editButton)
@@ -178,7 +183,8 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
             setPadding(ui.dp(14), ui.dp(8), ui.dp(14), ui.dp(8))
             background = pill()
             contentDescription = context.getString(R.string.action_switch_language)
-            setOnClickListener { switchLanguage() }
+            setMenuArrow()
+            setOnClickListener { chooseLanguage() }
         }
         toolbar.addView(languageChip)
         verticalChip.apply {
@@ -265,10 +271,11 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
         hideCard()
         synchronized(readableLock) { readableImage = null }
         ocrResults.clear()
-        language = initialLanguage()
+        languages = app.screenLanguages
+        language = languages.first()
         vertical = app.prefs.verticalText
         updateVerticalChip()
-        runOcr(firstPass = true)
+        runOcr()
     }
 
     /** Shows an error instead of a screenshot (e.g. screenshots are disabled). */
@@ -305,30 +312,16 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
 
     // --- OCR --------------------------------------------------------------------------------
 
-    private fun initialLanguage(): Language {
-        val repo = app.dictionaries
-        val hasJa = repo.hasDictionaries(Language.JAPANESE)
-        val hasZh = repo.hasDictionaries(Language.CHINESE)
-        return when (app.prefs.ocrMode) {
-            OcrMode.JAPANESE -> Language.JAPANESE
-            OcrMode.CHINESE -> Language.CHINESE
-            OcrMode.AUTO -> when {
-                hasZh && !hasJa -> Language.CHINESE
-                else -> Language.JAPANESE
-            }
-        }
-    }
-
-    private fun scriptFor(language: Language) = if (language == Language.CHINESE) OcrScript.CHINESE else OcrScript.JAPANESE
-
-    private fun runOcr(firstPass: Boolean) {
+    private fun runOcr() {
         val bitmap = screenshot.bitmap ?: return
         updateLanguageChip()
-        val script = scriptFor(language)
-        val key = script to vertical
-        ocrResults[key]?.let {
-            onOcrResult(it)
-            return
+        val scripts = languages.map { OcrScript.of(it) }
+        val columns = vertical
+        if (scripts.size == 1) {
+            ocrResults[scripts[0] to columns]?.let {
+                onOcrResult(it)
+                return
+            }
         }
         showStatus(context.getString(R.string.status_reading))
         screenshot.startScanning()
@@ -336,13 +329,13 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
         removeCallbacks(ocrTimeout)
         postDelayed(ocrTimeout, OCR_TIMEOUT)
         ocrJob = scope.launch {
-            val result = try {
-                withContext(Dispatchers.Default) { app.ocr.recognize(bitmap, script, vertical) }
+            val recognized = try {
+                withContext(Dispatchers.Default) { app.ocr.recognize(bitmap, scripts, columns) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: OcrModelUnavailableException) {
                 removeCallbacks(ocrTimeout)
-                onModelMissing(script)
+                onModelMissing(e.script)
                 return@launch
             } catch (e: Exception) {
                 removeCallbacks(ocrTimeout)
@@ -351,18 +344,14 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
                 return@launch
             }
             removeCallbacks(ocrTimeout)
-            ocrResults[key] = result
-            // Automatic mode: Japanese text nearly always contains kana. Without any, the text is
-            // probably Chinese, so try the Chinese recognizer if Chinese dictionaries are installed.
-            if (firstPass && app.prefs.ocrMode == OcrMode.AUTO && script == OcrScript.JAPANESE &&
-                !result.isEmpty && !Cjk.containsKana(result.fullText) && Cjk.containsHan(result.fullText) &&
-                app.dictionaries.hasDictionaries(Language.CHINESE)
-            ) {
-                language = Language.CHINESE
-                runOcr(firstPass = false)
-                return@launch
+            ocrResults[recognized.script to columns] = recognized.result
+            if (languages.size > 1) {
+                language = recognized.script.language
+                languages = listOf(language)
+                updateLanguageChip()
+                if (!recognized.result.isEmpty) app.prefs.lastScreenLanguage = language
             }
-            onOcrResult(result)
+            onOcrResult(recognized.result)
         }
     }
 
@@ -371,7 +360,7 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
         Log.w(TAG, "Text recognition is taking too long")
         showStatus(context.getString(R.string.status_ocr_slow), context.getString(R.string.action_try_again)) {
             ocrJob?.cancel()
-            runOcr(firstPass = false)
+            runOcr()
         }
     }
 
@@ -391,7 +380,7 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
             screenshot.stopScanning()
             showStatus(context.getString(R.string.status_model_unusable), context.getString(R.string.action_try_again)) {
                 modelAttempts = 0
-                runOcr(firstPass = false)
+                runOcr()
             }
             return
         }
@@ -404,7 +393,7 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
                 if (!released) showStatus(context.getString(R.string.status_model_waiting), context.getString(R.string.action_try_again)) {
                     modelAttempts = 0
                     app.ocr.forget(script)
-                    runOcr(firstPass = false)
+                    runOcr()
                 }
             }.also { postDelayed(it, MODEL_STALL) }
         }
@@ -422,12 +411,12 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
             if (ok) {
                 // A new recognizer, given Play services a moment to load the model the first time it didn't.
                 app.ocr.forget(script)
-                postDelayed({ if (!released) runOcr(firstPass = false) }, (modelAttempts - 1) * 2000L)
+                postDelayed({ if (!released) runOcr() }, (modelAttempts - 1) * 2000L)
             } else {
                 screenshot.stopScanning()
                 showStatus(context.getString(R.string.status_model_failed, error ?: ""), context.getString(R.string.action_try_again)) {
                     modelAttempts = 0
-                    runOcr(firstPass = false)
+                    runOcr()
                 }
             }
         }
@@ -437,23 +426,27 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
         modelAttempts = 0
         screenshot.showResult(result)
         when {
-            result.isEmpty -> showStatus(context.getString(R.string.status_no_text), context.getString(R.string.action_switch_language)) { switchLanguage() }
+            result.isEmpty -> showStatus(context.getString(R.string.status_no_text), context.getString(R.string.action_switch_language)) { chooseLanguage() }
             !app.dictionaries.hasDictionaries(language) -> showStatus(
-                context.getString(if (language == Language.CHINESE) R.string.status_no_chinese_dictionary else R.string.status_no_japanese_dictionary),
+                context.getString(R.string.no_dictionary, context.getString(language.englishName)),
                 context.getString(R.string.action_open_app),
             ) { host.openApp() }
             else -> showStatus(context.getString(R.string.status_tap_text), autoHide = true)
         }
     }
 
-    private fun switchLanguage() {
-        language = if (language == Language.CHINESE) Language.JAPANESE else Language.CHINESE
-        if (app.prefs.ocrMode != OcrMode.AUTO) {
-            app.prefs.ocrMode = if (language == Language.CHINESE) OcrMode.CHINESE else OcrMode.JAPANESE
-        }
+    private fun chooseLanguage() = showLanguageMenu(languageChip, language, ::switchLanguage)
+
+    /** Reads the text in [to], and the next time too if the language isn't found out automatically. */
+    private fun switchLanguage(to: Language) {
+        if (to == language && languages.size == 1) return
+        language = to
+        languages = listOf(to)
+        if (app.prefs.ocrMode != OcrMode.AUTO) app.prefs.ocrMode = OcrMode.of(to)
+        app.prefs.lastScreenLanguage = to
         hideCard()
         screenshot.setSelection(emptyList())
-        runOcr(firstPass = false)
+        runOcr()
     }
 
     /** Switches between reading text as it comes and reading it as vertical text (and remembers it). */
@@ -463,7 +456,7 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
         updateVerticalChip()
         hideCard()
         screenshot.setSelection(emptyList())
-        runOcr(firstPass = false)
+        runOcr()
     }
 
     private fun updateVerticalChip() {
@@ -478,11 +471,11 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
 
     private fun updateLanguageChip() {
         languageChip.visibility = VISIBLE
-        languageChip.text = context.getString(if (language == Language.CHINESE) R.string.language_chinese_short else R.string.language_japanese_short)
+        languageChip.setText(language.ownName)
     }
 
     private fun copyAll() {
-        val text = ocrResults[scriptFor(language) to vertical]?.fullText ?: return
+        val text = ocrResults[OcrScript.of(language) to vertical]?.fullText ?: return
         if (text.isBlank()) return
         context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Shoten", text))
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
@@ -496,15 +489,19 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
         val result = screenshot.ocr ?: return
         // In landscape the card goes to the other half of the screen.
         if (initial && width > height) cardAtStart = x > width / 2f
-        val text = result.scanText(position, MAX_SCAN_CHARS)
+        val text = scanText(result, position)
         if (text.text.isBlank()) return
         closeCorrection()
         scan = text
         scanStart = position
         screenshot.setSelection(listOf(position))
         hideStatus()
-        lookups.lookup(text.text, language)
+        lookups.lookup(text.text, language, text.at)
     }
+
+    /** The text to look up for the character at [position]: from there on or, in Korean, from the start of its word. */
+    private fun scanText(result: OcrResult, position: CharPosition) =
+        result.scanText(position, MAX_SCAN_CHARS, words = language == Language.KOREAN)
 
     override fun onEmptyTap() {
         if (isCardShown) {
@@ -524,14 +521,15 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
             header.append(result.text)
         } else {
             val s = scan
+            val start = result.matchStart
             val length = result.matchLength
             if (s != null) {
-                screenshot.setSelection(if (length > 0) s.positionsCovering(length) else listOfNotNull(scanStart))
-                val matched = s.text.take(length)
-                header.append(matched)
-                header.setSpan(StyleSpan(Typeface.BOLD), 0, header.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                header.setSpan(ForegroundColorSpan(ui.text), 0, header.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                header.append(s.text.substring(length.coerceAtMost(s.text.length)))
+                screenshot.setSelection(if (length > 0) s.positionsCovering(length, start) else listOfNotNull(scanStart))
+                // The lookup of Korean text finds out where words go on in the next line.
+                header.append(if (result.text.length == s.text.length && language == Language.KOREAN) result.text else s.text)
+                val end = (start + length).coerceAtMost(header.length)
+                header.setSpan(StyleSpan(Typeface.BOLD), start.coerceAtMost(end), end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                header.setSpan(ForegroundColorSpan(ui.text), start.coerceAtMost(end), end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
         }
         cardHeader.text = header
@@ -684,10 +682,14 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
     private fun byWords(s: ScanText, index: Int, old: String, suggestions: List<String>, language: Language): List<CorrectionPanel.Suggestion> {
         val offset = s.offsets[index]
         if (offset + old.length > s.text.length) return suggestions.map { CorrectionPanel.Suggestion(it, false) }
-        val before = app.lookupEngine.lookup(s.text, language, maxGroups = 1).matchLength
+        // How long the word is that is found in the text and goes through the character.
+        fun wordThrough(text: String): Int {
+            val r = app.lookupEngine.lookup(text, language, maxGroups = 1, at = if (language == Language.KOREAN) offset else 0)
+            return if (offset in r.matchStart until r.matchStart + r.matchLength) r.matchLength else 0
+        }
+        val before = wordThrough(s.text)
         return suggestions.mapIndexed { i, c ->
-            val makesWord = i < WORD_CHECKS && app.lookupEngine.lookup(s.text.substring(0, offset) + c + s.text.substring(offset + old.length), language, maxGroups = 1)
-                .matchLength.let { it > offset + c.length - 1 && it > before && it > c.length }
+            val makesWord = i < WORD_CHECKS && wordThrough(s.text.substring(0, offset) + c + s.text.substring(offset + old.length)).let { it > before && it > c.length }
             CorrectionPanel.Suggestion(c, makesWord)
         }.sortedBy { !it.makesWord }
     }
@@ -695,19 +697,26 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
     /** Puts [replacement] in place of the character at [index] of the scanned text (null deletes it), and looks it up again. */
     private fun correct(index: Int, replacement: String?) {
         val s = scan ?: return
-        val start = scanStart ?: return
+        var start = scanStart ?: return
         val position = s.positions.getOrNull(index) ?: return
         val result = screenshot.ocr ?: return
         val corrected = result.withChar(position, replacement)
-        ocrResults[scriptFor(language) to vertical] = corrected
+        ocrResults[OcrScript.of(language) to vertical] = corrected
         screenshot.updateResult(corrected)
-        val text = corrected.scanText(start, MAX_SCAN_CHARS)
+        // Without a character before the one tapped, that is one further left; without the tapped
+        // one itself, the word goes by the one before it, if there is one.
+        val sameLine = position.block == start.block && position.line == start.line
+        if (replacement == null && sameLine && (position.char < start.char || position == start && s.at > 0 && start.char > 0)) {
+            start = start.copy(char = start.char - 1)
+            scanStart = start
+        }
+        val text = scanText(corrected, start)
         if (text.text.isBlank()) {
             hideCard()
             return
         }
         scan = text
-        lookups.lookup(text.text, language)
+        lookups.lookup(text.text, language, text.at)
         showCorrection(if (replacement == null) min(index, text.positions.size - 1) else index)
     }
 

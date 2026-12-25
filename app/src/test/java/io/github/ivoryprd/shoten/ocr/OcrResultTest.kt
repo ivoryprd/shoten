@@ -78,6 +78,66 @@ class OcrResultTest {
         assertEquals("来た!勇者", words("来た", "!", "勇者"))
     }
 
+    /** A line of Korean text as the recognizer reports it: a piece for each word, 20px a syllable, 6px a space. */
+    private fun korean(text: String, x: Float, y: Float): OcrLine {
+        var left = x
+        return OcrResult.buildLine(
+            text.split(' ').map { word -> (word to Box(left, y, left + word.length * 20f, y + 20f)).also { left += word.length * 20f + 6f } },
+            null,
+        )
+    }
+
+    @Test
+    fun spacesBetweenKoreanWords() {
+        val line = korean("「한국의 역사」 제3권 YouTube 봤어요.", 0f, 0f)
+        assertEquals("「한국의 역사」 제3권 YouTube 봤어요.", line.text)
+        assertNull(line.chars[4].box)
+    }
+
+    @Test
+    fun koreanIsScannedFromTheStartOfTheWord() {
+        val result = OcrResult(listOf(OcrBlock(listOf(korean("나는 학교에서, 공부했다", 0f, 0f)))), 400, 200)
+        // 에: with what is before it in its word, and at most as many characters after it.
+        val scan = result.scanText(CharPosition(0, 0, 5), 6, words = true)
+        assertEquals("학교에서, 공부", scan.text)
+        assertEquals(2, scan.at)
+        assertEquals(CharPosition(0, 0, 3), scan.positions[0])
+        assertEquals(listOf(CharPosition(0, 0, 3), CharPosition(0, 0, 4)), scan.positionsCovering(2))
+        assertEquals(listOf(CharPosition(0, 0, 9), CharPosition(0, 0, 10)), scan.positionsCovering(2, start = 6))
+        // Punctuation isn't part of a word.
+        assertEquals(", 공부했다", result.scanText(CharPosition(0, 0, 7), 24, words = true).text)
+        // Other languages are scanned from the character on.
+        assertEquals("에서, 공", result.scanText(CharPosition(0, 0, 5), 5).text)
+    }
+
+    @Test
+    fun koreanWordsAtTheEndOfALine() {
+        // Full lines may end in the middle of a word (고등학|교에서) ...
+        val full = OcrResult(listOf(OcrBlock(listOf(korean("우리는 고등학", 0f, 0f), korean("교에서 만났다", 0f, 30f)))), 400, 200)
+        val scan = full.scanText(CharPosition(0, 1, 1), 24, words = true)
+        assertEquals("고등학\n교에서 만났다", scan.text)
+        assertEquals(5, scan.at)
+        assertEquals(CharPosition(0, 0, 4), scan.positions[0])
+        assertEquals("고등학\n교에서 만났다", full.scanText(CharPosition(0, 0, 4), 24, words = true).text)
+        // ... but not one with room for more: its next word didn't fit.
+        val room = OcrResult(listOf(OcrBlock(listOf(korean("우리는 큰", 0f, 0f), korean("고등학교에서 만났다", 0f, 30f)))), 400, 200)
+        assertEquals("큰 고등학교에서 만났다", room.scanText(CharPosition(0, 0, 4), 24, words = true).text)
+        assertEquals("고등학교에서 만났다", room.scanText(CharPosition(0, 1, 0), 24, words = true).text)
+    }
+
+    @Test
+    fun punctuationInKoreanTextIsNarrow() {
+        // As in Noto Sans: 40 px a syllable, 11 px a full stop, 21 px a question mark.
+        val chars = OcrResult.buildLine(listOf("좋네요." to Box(0f, 0f, 131f, 40f)), null).chars
+        assertEquals(120f, chars[3].box!!.left, 3f)
+        assertEquals(40f, chars[1].box!!.left, 2f)
+        assertEquals(120f, OcrResult.buildLine(listOf("샀어요?" to Box(0f, 0f, 141f, 40f)), null).chars[3].box!!.left, 4f)
+        // 1.2만: the digits and the point are in proportion too.
+        val number = OcrResult.buildLine(listOf("1.2만" to Box(0f, 0f, 101f, 40f)), null).chars
+        assertEquals(24f, number[1].box!!.left, 4f)
+        assertEquals(61f, number[3].box!!.left, 4f)
+    }
+
     @Test
     fun implausibleSymbolBoxesAreReplaced() {
         val piece = "日本語" to Box(0f, 0f, 60f, 20f)

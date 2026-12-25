@@ -45,6 +45,34 @@ class DictionaryUpdatesTest {
         assertNull(updates("", null).check(cedict))
     }
 
+    /** GitHub's description of a release, as far as it matters. */
+    private fun release(vararg files: String) = files.joinToString(",", """{"tag_name":"2.0.0","assets":[""", "]}") {
+        """{"name":"$it","updated_at":"2027-02-05T10:00:00Z","browser_download_url":"https://github.com/dict/$it"}"""
+    }
+
+    @Test
+    fun krdictByItsLatestRelease() {
+        val krdict = dictionary("KRDICT EN", "krdict_ko-en_261203")
+        fun check(d: InstalledDictionary, release: String) = DictionaryUpdates({ if (it == Krdict.LATEST_URL) release else "" }, { null }).let { u -> if (u.canUpdate(d)) u.check(d) else null }
+        val newer = release("IPA.Korean.Pronunciation.270110.zip", "KO-EN.KRDICT.-.no.examples.270110.zip", "KO-EN.KRDICT.270110.zip", "KO-ES.KRDICT.270110.zip")
+        val update = check(krdict, newer)!!
+        assertEquals("https://github.com/dict/KO-EN.KRDICT.270110.zip", update.downloadUrl)
+        assertEquals("krdict_ko-en_270110", update.revision)
+        assertNull(check(krdict, release("KO-EN.KRDICT.261203.zip")))
+        assertNull(check(krdict, release("KO-JA.KRDICT.270110.zip")))
+        // Without a date in the name (as it was once), by when the file was put there.
+        assertEquals("krdict_ko-en_270205", check(krdict, release("KO-EN.KRDICT.No.Examples.zip", "KO-EN.KRDICT.zip"))!!.revision)
+        // The one without examples isn't replaced by the one with them.
+        assertNull(check(dictionary("KRDICT EN", "krdict_ko-en_261203_no-examples"), newer))
+    }
+
+    @Test
+    fun krdictIsDownloadedEvenIfTheNewestIsNotKnown() {
+        assertEquals("https://github.com/dict/KO-EN.KRDICT.270110.zip", Krdict.newestUrl { release("KO-EN.KRDICT.270110.zip") })
+        assertEquals(Krdict.KNOWN_URL, Krdict.newestUrl { throw java.io.IOException("HTTP 403") })
+        assertEquals(Krdict.KNOWN_URL, Krdict.newestUrl { """{"message":"Not Found"}""" })
+    }
+
     @Test
     fun onlyDictionariesThatCanBeUpdated() {
         val other = dictionary("Some dictionary", "1")

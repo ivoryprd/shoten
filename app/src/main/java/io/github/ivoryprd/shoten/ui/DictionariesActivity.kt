@@ -40,6 +40,7 @@ class DictionariesActivity : Activity() {
     private lateinit var list: LinearLayout
     private lateinit var jitendexCard: View
     private lateinit var cedictCard: View
+    private lateinit var krdictCard: View
     private lateinit var kanjidicCard: View
     private lateinit var progressCard: LinearLayout
     private lateinit var updatesCard: LinearLayout
@@ -93,6 +94,10 @@ class DictionariesActivity : Activity() {
             withNotificationPermission { KnownDictionaries.downloadCedict(this) }
         }
         content.addView(cedictCard)
+        krdictCard = actionCard(getString(R.string.get_krdict), getString(R.string.get_krdict_summary)) {
+            withNotificationPermission { KnownDictionaries.downloadKrdict(this) }
+        }
+        content.addView(krdictCard)
         kanjidicCard = actionCard(getString(R.string.get_kanjidic), getString(R.string.get_kanjidic_summary)) {
             withNotificationPermission { KnownDictionaries.downloadKanjidic(this) }
         }
@@ -226,7 +231,9 @@ class DictionariesActivity : Activity() {
         val installed = app.dictionaries.installed
         jitendexCard.visibility = if (installed.any { it.title.startsWith("Jitendex") }) View.GONE else View.VISIBLE
         cedictCard.visibility = if (installed.any { it.title == "CC-CEDICT" }) View.GONE else View.VISIBLE
-        kanjidicCard.visibility = if (installed.any { it.kanji > 0 }) View.GONE else View.VISIBLE
+        krdictCard.visibility = if (installed.any { it.title.startsWith("KRDICT") }) View.GONE else View.VISIBLE
+        // Not hanja dictionaries, which have kanji too.
+        kanjidicCard.visibility = if (installed.any { it.kanji > 0 && it.language != Language.KOREAN }) View.GONE else View.VISIBLE
         // What the rows show, but whether each dictionary is on: switching one on or off only dims
         // or brightens its row (rebuilding it would cut the switch's own animation short).
         val keys = installed.map { d -> d.copy(enabled = true) to app.updates.available.firstOrNull { it.dictionary.id == d.id }?.revision }
@@ -325,9 +332,9 @@ class DictionariesActivity : Activity() {
         })
         val number = NumberFormat.getIntegerInstance()
         val details = when {
-            d.terms > 0 -> getString(R.string.dictionary_details, languageName(d.language), d.revision, number.format(d.terms))
-            d.kanji > 0 -> getString(R.string.dictionary_details_kanji, languageName(d.language), d.revision, number.format(d.kanji))
-            else -> getString(R.string.dictionary_details_meta, languageName(d.language), d.revision, number.format(d.termMeta))
+            d.terms > 0 -> getString(R.string.dictionary_details, getString(d.language.englishName), d.revision, number.format(d.terms))
+            d.kanji > 0 -> getString(R.string.dictionary_details_kanji, getString(d.language.englishName), d.revision, number.format(d.kanji))
+            else -> getString(R.string.dictionary_details_meta, getString(d.language.englishName), d.revision, number.format(d.termMeta))
         }
         texts.addView(body(details))
         val update = app.updates.available.firstOrNull { it.dictionary.id == d.id }
@@ -363,8 +370,8 @@ class DictionariesActivity : Activity() {
     private fun showMenu(d: InstalledDictionary, anchor: View) {
         val menu = PopupMenu(this, anchor)
         menu.menu.add(0, MENU_INFO, 0, R.string.action_info)
-        if ((d.isUpdatable && d.indexUrl != null) || d.title == DictionaryUpdates.CEDICT_TITLE) menu.menu.add(0, MENU_UPDATE, 1, R.string.action_check_update)
-        val languages = menu.menu.addSubMenu(0, MENU_LANGUAGE, 2, getString(R.string.action_language, languageName(d.language)))
+        if (app.updates.canUpdate(d)) menu.menu.add(0, MENU_UPDATE, 1, R.string.action_check_update)
+        val languages = menu.menu.addSubMenu(0, MENU_LANGUAGE, 2, getString(R.string.action_language, getString(d.language.englishName)))
         languages.add(0, MENU_LANG_JA, 0, R.string.language_japanese)
         languages.add(0, MENU_LANG_ZH, 1, R.string.language_chinese)
         languages.add(0, MENU_LANG_KO, 2, R.string.language_korean)
@@ -373,7 +380,7 @@ class DictionariesActivity : Activity() {
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 MENU_INFO -> showInfo(d)
-                MENU_UPDATE -> if (d.isUpdatable && d.indexUrl != null) {
+                MENU_UPDATE -> if (DictionaryUpdates.updatesByIndex(d)) {
                     withNotificationPermission { ImportService.update(this, d.id) }
                 } else {
                     app.updates.check()
@@ -420,15 +427,6 @@ class DictionariesActivity : Activity() {
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
-
-    private fun languageName(language: Language) = getString(
-        when (language) {
-            Language.JAPANESE -> R.string.language_japanese
-            Language.CHINESE -> R.string.language_chinese
-            Language.KOREAN -> R.string.language_korean
-            Language.OTHER -> R.string.language_other
-        },
-    )
 
     // --- View helpers -----------------------------------------------------------------------
 

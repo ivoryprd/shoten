@@ -182,6 +182,13 @@
                 android:layout_height="wrap_content"
                 android:text="@string/get_cedict" />
 
+            <Button
+                android:id="@+id/get_krdict"
+                style="@style/Shoten.Button"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/get_krdict" />
+
             <TextView
                 android:id="@+id/import_status"
                 style="@style/Shoten.Body"

@@ -21,14 +21,13 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
-import io.github.ivoryprd.shoten.OcrMode
+import io.github.ivoryprd.shoten.Languages
 import io.github.ivoryprd.shoten.R
 import io.github.ivoryprd.shoten.ShotenApp
 import io.github.ivoryprd.shoten.lookup.Language
 import io.github.ivoryprd.shoten.lookup.LookupResult
 import io.github.ivoryprd.shoten.render.ActionSpan
 import io.github.ivoryprd.shoten.render.ResultsView
-import io.github.ivoryprd.shoten.util.Cjk
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import java.util.Locale
@@ -88,9 +87,12 @@ class TextLookupActivity : Activity() {
             setBackgroundResource(R.drawable.bg_chip)
             setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(6))
             contentDescription = getString(R.string.action_switch_language)
+            setMenuArrow()
             setOnClickListener {
-                language = if (language == Language.CHINESE) Language.JAPANESE else Language.CHINESE
-                lookupFrom(start)
+                showLanguageMenu(this, language) {
+                    language = it
+                    lookupAt(start)
+                }
             }
         }
         header.addView(languageChip)
@@ -114,14 +116,15 @@ class TextLookupActivity : Activity() {
 
         lookups = LookupController(this, scope, resultsView, object : LookupController.Listener {
             override fun onResult(result: LookupResult, nested: Boolean) {
-                if (!nested) updateText(result.matchLength)
+                if (!nested) updateText(if (result.language == Language.KOREAN) result.matchStart else start, result.matchLength)
                 updateBackHandling()
             }
 
             override fun onLeaving() = finish()
         })
-        language = detectLanguage(text)
-        lookupFrom(0)
+        val chosen = app.prefs.ocrMode.language ?: app.searchLanguage
+        language = Languages.ofText(text, app.installedLanguages, chosen)
+        lookupAt(0)
     }
 
     // Back returns from links and kanji opened from the results. Android 13+ uses
@@ -170,36 +173,32 @@ class TextLookupActivity : Activity() {
         }.orEmpty()
     }
 
-    private fun detectLanguage(text: String): Language {
-        val repo = app.dictionaries
-        return when (app.prefs.ocrMode) {
-            OcrMode.JAPANESE -> Language.JAPANESE
-            OcrMode.CHINESE -> Language.CHINESE
-            OcrMode.AUTO -> when {
-                Cjk.containsKana(text) -> Language.JAPANESE
-                repo.hasDictionaries(Language.CHINESE) && !repo.hasDictionaries(Language.JAPANESE) -> Language.CHINESE
-                Cjk.containsHan(text) && repo.hasDictionaries(Language.CHINESE) && app.prefs.searchLanguage == Language.CHINESE -> Language.CHINESE
-                else -> Language.JAPANESE
-            }
+    /** Looks up the text from the character at [index] on or, in Korean, the word that it is in. */
+    private fun lookupAt(index: Int) {
+        start = index
+        languageChip.setText(language.ownName)
+        textView.textLocale = when (language) {
+            Language.CHINESE -> Locale.SIMPLIFIED_CHINESE
+            Language.KOREAN -> Locale.KOREAN
+            else -> Locale.JAPANESE
+        }
+        updateText(index, 0)
+        if (language == Language.KOREAN) {
+            // Unlike on the screen, line breaks are where the text has them: never in a word.
+            lookups.lookup(text.replace('\n', ' '), language, at = index)
+        } else {
+            lookups.lookup(text.substring(index), language)
         }
     }
 
-    private fun lookupFrom(index: Int) {
-        start = index
-        languageChip.text = getString(if (language == Language.CHINESE) R.string.language_chinese_short else R.string.language_japanese_short)
-        textView.textLocale = if (language == Language.CHINESE) Locale.SIMPLIFIED_CHINESE else Locale.JAPANESE
-        updateText(0)
-        lookups.lookup(text.substring(index), language)
-    }
-
-    /** Shows the text with each character clickable and the matched part highlighted. */
-    private fun updateText(matchLength: Int) {
+    /** Shows the text with each character clickable and the matched part (from [start] on) highlighted. */
+    private fun updateText(start: Int, matchLength: Int) {
         val sb = SpannableStringBuilder(text)
         var i = 0
         while (i < text.length) {
             val next = i + Character.charCount(text.codePointAt(i))
             val index = i
-            sb.setSpan(ActionSpan(null, false) { lookupFrom(index) }, i, next, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(ActionSpan(null, false) { tapped(index) }, i, next, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             i = next
         }
         val end = (start + maxOf(matchLength, 1)).coerceAtMost(text.length)
@@ -208,6 +207,12 @@ class TextLookupActivity : Activity() {
             sb.setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         textView.text = sb
+    }
+
+    /** Looks up the character tapped: Hangul and kana in their own language, whichever the text is in. */
+    private fun tapped(index: Int) {
+        Languages.byLetters(String(Character.toChars(text.codePointAt(index))))?.takeIf { it in app.installedLanguages }?.let { language = it }
+        lookupAt(index)
     }
 
     /** A ScrollView with a maximum height. */

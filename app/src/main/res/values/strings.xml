@@ -5,7 +5,7 @@
     <string name="image_lookup_label">Look up text in Shoten</string>
 
     <!-- Main screen -->
-    <string name="search_hint">Type or paste Japanese or Chinese</string>
+    <string name="search_hint">Type or paste Japanese, Chinese or Korean</string>
     <string name="search_empty">Type a word above to look it up.</string>
     <string name="language_japanese">Japanese</string>
     <string name="language_chinese">Chinese</string>
@@ -23,7 +23,7 @@
     <string name="action_manage_dictionaries">Manage dictionaries</string>
     <string name="action_settings">Settings</string>
     <string name="ocr_models_title">Text recognition models</string>
-    <string name="ocr_models_ready">Japanese and Chinese text recognition is ready.</string>
+    <string name="ocr_models_ready">Text recognition is ready.</string>
     <string name="ocr_models_missing">Text recognition models are downloaded by Google Play services the first time they are needed.</string>
     <string name="ocr_models_download">Download now</string>
     <string name="ocr_models_downloading">Downloading text recognition models… %1$s</string>
@@ -34,11 +34,13 @@
     <string name="get_jitendex">Get Jitendex (Japanese → English)</string>
     <string name="get_jitendex_summary">Free, modern Japanese dictionary based on JMdict. About 40 MB download, 100 MB installed.</string>
     <string name="get_cedict">Get CC-CEDICT (Chinese → English)</string>
+    <string name="get_krdict">Get KRDICT (Korean → English)</string>
+    <string name="get_krdict_summary">The learners’ dictionary of the National Institute of Korean Language, with hanja and example sentences. About 18 MB download, 55 MB installed.</string>
     <string name="get_kanjidic">Get KANJIDIC (kanji → English)</string>
     <string name="get_kanjidic_summary">Readings, meanings, stroke counts and grades of over 10,000 kanji, shown with Japanese lookups. Tap a kanji in a result to open it. About 1 MB download.</string>
     <string name="get_cedict_summary">Free Chinese dictionary with simplified and traditional characters. About 4 MB download.</string>
     <string name="import_file">Import a dictionary file</string>
-    <string name="import_file_summary">Yomitan dictionaries (.zip) — terms, frequencies, pitch accents and kanji — or CC-CEDICT files.</string>
+    <string name="import_file_summary">Yomitan dictionaries (.zip) for Japanese, Chinese or Korean — terms, frequencies, pitch accents, kanji and hanja — or CC-CEDICT files.</string>
     <string name="more_dictionaries">Find more Yomitan dictionaries</string>
     <string name="dictionaries_installed">Installed</string>
     <string name="dictionaries_empty">No dictionaries installed.</string>
@@ -72,7 +74,7 @@
     <!-- Settings -->
     <string name="settings_title">Settings</string>
     <string name="settings_ocr_language">Screen text language</string>
-    <string name="settings_ocr_auto">Automatic (Japanese, or Chinese when there is no kana)</string>
+    <string name="settings_ocr_auto">Automatic (among the languages you have dictionaries for)</string>
     <string name="settings_vertical_text">Vertical text</string>
     <string name="settings_vertical_text_summary">Read text in columns, top to bottom and right to left, as in manga and vertical novels. You can also switch with the 縦 button when looking up screen text.</string>
     <string name="settings_text_size">Text size</string>
@@ -97,8 +99,7 @@
     <string name="status_model_waiting">Google Play services hasn’t downloaded the text recognition model yet. It may be waiting for Wi‑Fi or for an update of Play services (check the Play Store). The offline version of Shoten has the model built in.</string>
     <string name="status_model_unusable">The text recognition model is installed but can’t be loaded yet. Try again in a moment; if this keeps happening, restart the phone or use the offline version of Shoten.</string>
     <string name="status_model_failed">Google Play services couldn’t download the text recognition model (%1$s). Check the connection and update Google Play services in the Play Store, or use the offline version of Shoten, which has the model built in.</string>
-    <string name="status_no_japanese_dictionary">No Japanese dictionary installed.</string>
-    <string name="status_no_chinese_dictionary">No Chinese dictionary installed.</string>
+    <string name="no_dictionary">No %1$s dictionary installed.</string>
     <string name="error_no_screenshot">Shoten didn’t get a screenshot. Turn on “Use text from screen” and “Use screenshot” in the digital assistant settings. Some apps (banking, DRM video) block screenshots.</string>
     <string name="action_open_assist_settings">Open assistant settings</string>
     <string name="action_open_app">Open Shoten</string>
@@ -111,7 +112,7 @@
     <string name="action_update_all">Update all</string>
     <string name="action_update">Update</string>
     <string name="updates_checking">Checking for dictionary updates…</string>
-    <string name="updates_unchecked">Jitendex and CC-CEDICT are updated regularly.</string>
+    <string name="updates_unchecked">Jitendex, CC-CEDICT and KRDICT are updated from time to time.</string>
     <string name="updates_none">All dictionaries are up to date.</string>
     <string name="updates_failed">Couldn’t check for updates. Are you offline?</string>
     <string name="dictionary_update_available">Update available: %1$s</string>

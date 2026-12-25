@@ -45,6 +45,19 @@ class TextFlowTest {
     }
 
     @Test
+    fun koreanLinesCanBeShorterThanTheNext() {
+        fun words(text: String, y: Float): OcrLine {
+            var left = 100f
+            return OcrResult.buildLine(text.split(' ').map { w -> (w to Box(left, y, left + 40f * w.length, y + 37f)).also { left += 40f * w.length + 11f } }, null)
+        }
+        // The next word, 고등학교에서, didn't fit.
+        assertEquals(LineRef(1, 0), separate(words("나는 오늘", 100f), words("고등학교에서 만났다", 160f)).nextLine(LineRef(0, 0)))
+        // 그 would have: another paragraph.
+        assertNull(separate(words("나는 오늘", 100f), words("그 친구를 학교에서 만났다", 160f)).nextLine(LineRef(0, 0)))
+        assertNull(separate(words("좋아요.", 100f), words("고등학교에서", 160f)).nextLine(LineRef(0, 0)))
+    }
+
+    @Test
     fun separateParagraphsAreNotJoined() {
         // A short line followed by a longer one: the first one ends a paragraph.
         assertNull(separate(row("今日は", 100f, 100f), row("とても良い天気です", 100f, 160f)).nextLine(LineRef(0, 0)))

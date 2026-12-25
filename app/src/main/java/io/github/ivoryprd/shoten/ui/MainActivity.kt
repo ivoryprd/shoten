@@ -22,6 +22,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import io.github.ivoryprd.shoten.Languages
 import io.github.ivoryprd.shoten.R
 import io.github.ivoryprd.shoten.ShotenApp
 import io.github.ivoryprd.shoten.assist.ShotenAssistService
@@ -31,7 +32,6 @@ import io.github.ivoryprd.shoten.lookup.LookupResult
 import io.github.ivoryprd.shoten.ocr.OcrModels
 import io.github.ivoryprd.shoten.ocr.OcrScript
 import io.github.ivoryprd.shoten.render.ResultsView
-import io.github.ivoryprd.shoten.util.Cjk
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 
@@ -49,7 +49,11 @@ class MainActivity : Activity() {
     private lateinit var importProgress: ProgressBar
 
     private val importListener: (ImportState.Status) -> Unit = { updateImportStatus(it) }
-    private val dictionaryListener: () -> Unit = { updateDictionaryCard() }
+    private val dictionaryListener: () -> Unit = {
+        updateLanguageChip()
+        updateDictionaryCard()
+        updateOcrCard()
+    }
     private var pendingSearch: Runnable? = null
     private var ocrDownloading = false
 
@@ -71,11 +75,14 @@ class MainActivity : Activity() {
 
         searchInput = findViewById(R.id.search_input)
         languageChip = findViewById(R.id.search_language)
+        languageChip.setMenuArrow()
         updateLanguageChip()
         languageChip.setOnClickListener {
-            app.prefs.searchLanguage = if (app.prefs.searchLanguage == Language.CHINESE) Language.JAPANESE else Language.CHINESE
-            updateLanguageChip()
-            search(immediate = true)
+            showLanguageMenu(it, app.searchLanguage) { language ->
+                app.prefs.searchLanguage = language
+                updateLanguageChip()
+                search(immediate = true)
+            }
         }
         searchInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -98,6 +105,7 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.setup_button).setOnClickListener { openAssistantSettings() }
         findViewById<View>(R.id.get_jitendex).setOnClickListener { startDownload { KnownDictionaries.downloadJitendex(this) } }
         findViewById<View>(R.id.get_cedict).setOnClickListener { startDownload { KnownDictionaries.downloadCedict(this) } }
+        findViewById<View>(R.id.get_krdict).setOnClickListener { startDownload { KnownDictionaries.downloadKrdict(this) } }
         importStatus = findViewById(R.id.import_status)
         importProgress = findViewById(R.id.import_progress)
 
@@ -123,6 +131,7 @@ class MainActivity : Activity() {
         app.updates.addListener(dictionaryListener)
         app.updates.check(maxAge = 7 * 24 * 60 * 60 * 1000L)
         updateSetupCard()
+        updateLanguageChip()
         updateDictionaryCard()
         updateOcrCard()
     }
@@ -180,8 +189,8 @@ class MainActivity : Activity() {
             return
         }
         val run = Runnable {
-            // Kana means Japanese, whatever the chip says.
-            val language = if (Cjk.containsKana(text)) Language.JAPANESE else app.prefs.searchLanguage
+            // Kana means Japanese and Hangul Korean, whatever the chip says.
+            val language = Languages.byLetters(text) ?: app.searchLanguage
             lookups.lookup(text, language)
             updateBackHandling()
         }
@@ -189,11 +198,7 @@ class MainActivity : Activity() {
         if (immediate) run.run() else handler.postDelayed(run, 180)
     }
 
-    private fun updateLanguageChip() {
-        languageChip.text = getString(
-            if (app.prefs.searchLanguage == Language.CHINESE) R.string.language_chinese_short else R.string.language_japanese_short,
-        )
-    }
+    private fun updateLanguageChip() = languageChip.setText(app.searchLanguage.ownName)
 
     private fun updateSetupCard() {
         val active = ShotenAssistService.isActive(this)
@@ -210,10 +215,9 @@ class MainActivity : Activity() {
                 installed.joinToString("\n") { "• " + it.title } +
                 if (app.updates.available.isNotEmpty()) "\n\n" + getString(R.string.setup_updates_available) else ""
         }
-        val hasJa = installed.any { it.language == Language.JAPANESE && it.terms > 0 }
-        val hasZh = installed.any { it.language == Language.CHINESE && it.terms > 0 }
-        findViewById<View>(R.id.get_jitendex).visibility = if (hasJa) View.GONE else View.VISIBLE
-        findViewById<View>(R.id.get_cedict).visibility = if (hasZh) View.GONE else View.VISIBLE
+        for ((button, language) in listOf(R.id.get_jitendex to Language.JAPANESE, R.id.get_cedict to Language.CHINESE, R.id.get_krdict to Language.KOREAN)) {
+            findViewById<View>(button).visibility = if (installed.any { it.language == language && it.terms > 0 }) View.GONE else View.VISIBLE
+        }
     }
 
     private fun updateImportStatus(status: ImportState.Status) {
@@ -238,7 +242,8 @@ class MainActivity : Activity() {
         val status = findViewById<TextView>(R.id.ocr_status)
         val button = findViewById<Button>(R.id.ocr_download)
         if (ocrDownloading) return
-        val scripts = listOf(OcrScript.JAPANESE, OcrScript.CHINESE)
+        // The Korean one only for those who use it (it was added later).
+        val scripts = OcrScript.entries.filter { it != OcrScript.KOREAN || app.dictionaries.hasDictionaries(Language.KOREAN) }
         var remaining = scripts.size
         var allAvailable = true
         try {

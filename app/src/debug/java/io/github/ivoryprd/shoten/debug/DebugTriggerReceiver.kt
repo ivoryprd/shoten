@@ -52,9 +52,9 @@ import kotlinx.coroutines.launch
  *  - IMPORT_DICTIONARY imports the file at the "path" extra.
  *  - OCR_FILE runs text recognition on the image at the "path" extra and logs the result (with
  *    the "vertical" extra, as vertical text; with "chars", every character's box; with "script"
- *    "zh", the Chinese recognizer).
+ *    "zh" or "ko", the Chinese or Korean recognizer).
  *  - SUGGEST logs what the character in the "char" extra may be, read in the "box" (left, top,
- *    right, bottom) of the image at "path", in the "language" ("ja" or "zh"), in vertical text
+ *    right, bottom) of the image at "path", in the "language" ("ja", "zh" or "ko"), in vertical text
  *    with the "vertical" extra.
  *  - BENCH renders the lines of the JSON file at the "path" extra ({"locale": "ja", "size": 40,
  *    "lines": [...]}) with the system fonts, recognizes them as the app does and taps every
@@ -62,7 +62,7 @@ import kotlinx.coroutines.launch
  *    (.png and .out.json), to measure how well taps find the characters on real screens.
  *    Optional: "font" (a font file), "color" (#rrggbb), "background" ("dark", "photo:<image
  *    file>", "gradient", "paper"), "effect" ("outline", "shadow", "band": a dark band behind
- *    each line, as subtitles), "dark".
+ *    each line, as subtitles), "dark", "script" (another language's recognizer).
  *  - SNAPSHOT draws the app's windows in software and saves a PNG to the "path" extra (default:
  *    cache/snapshot.png) after the optional "delay" (ms). Useful where screencap returns black
  *    frames, as on emulators without GPU acceleration. Needs hidden API access:
@@ -84,7 +84,7 @@ class DebugTriggerReceiver : BroadcastReceiver() {
                     return
                 }
                 Log.i(TAG, "Bitmap ${bitmap.width}x${bitmap.height} ${bitmap.config}")
-                val script = if (intent.getStringExtra("script") == "zh") OcrScript.CHINESE else OcrScript.JAPANESE
+                val script = OcrScript.of(Language.fromCode(intent.getStringExtra("script") ?: "ja"))
                 app.ocr.recognizer(script).process(InputImage.fromBitmap(bitmap, 0))
                     .addOnSuccessListener { text ->
                         Log.i(TAG, "ML Kit raw: ${text.textBlocks.size} blocks: ${text.text.replace('\n', '|')}")
@@ -178,7 +178,7 @@ class DebugTriggerReceiver : BroadcastReceiver() {
         val dark = background == "dark"
         val effect = json["effect"] as? String
         val textColor = (json["color"] as? String)?.let { Color.parseColor(it) } ?: if (dark) Color.rgb(232, 232, 232) else Color.rgb(20, 20, 20)
-        val script = if (locale.language == "zh") OcrScript.CHINESE else OcrScript.JAPANESE
+        val script = OcrScript.of(Language.fromCode(json["script"] as? String ?: locale.language))
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = size
             textLocale = locale

@@ -54,8 +54,18 @@ class SimilarCharsTest {
     }
 
     @Test
+    fun koreanLookAlikes() {
+        // Syllables with one letter in place of another.
+        assertTrue("밟" in similar.of("밝", Language.KOREAN))
+        assertTrue("애" in similar.of("에", Language.KOREAN))
+        assertTrue("를" in similar.of("롤", Language.KOREAN))
+        assertTrue("있" in similar.of("었", Language.KOREAN))
+        assertTrue("。" in similar.of(".", Language.KOREAN))
+    }
+
+    @Test
     fun tablesAreWellFormed() {
-        for (path in listOf("similar/ja.txt", "similar/zh.txt")) {
+        for (path in listOf("similar/ja.txt", "similar/zh.txt", "similar/ko.txt")) {
             val table = File("src/main/assets", path).inputStream().use(SimilarChars::parse)
             assertTrue(path, table.size > 2000)
             for ((char, list) in table) {
@@ -75,5 +85,9 @@ class SimilarCharsTest {
         val zh = similar.characters(Language.CHINESE)
         assertTrue("这" in zh && "這" in zh && "日" in zh)
         assertFalse("あ" in zh)
+        val ko = similar.characters(Language.KOREAN)
+        assertTrue("가" in ko && "했" in ko && "뷁" !in ko)
+        assertFalse("ㅡ" in ko || "." in ko || "一" in ko)
+        assertEquals(2350, ko.size)
     }
 }

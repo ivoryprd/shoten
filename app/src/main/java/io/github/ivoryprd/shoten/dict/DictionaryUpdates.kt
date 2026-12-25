@@ -12,10 +12,11 @@ import java.util.concurrent.Executors
 
 /**
  * Finds newer versions of installed dictionaries: Yomitan dictionaries that name an index to
- * update from (Jitendex does), and CC-CEDICT, whose export is published anew every day or so.
+ * update from (Jitendex does), CC-CEDICT, whose export is published anew every day or so, and
+ * KRDICT ([Krdict]).
  */
 class DictionaryUpdates(
-    /** Fetches a small text file (an index.json). */
+    /** Fetches a small text file (an index.json, or GitHub's description of a release). */
     private val fetchText: (url: String) -> String,
     /** When the file at a URL was last changed (milliseconds since the epoch), if known. */
     private val lastModified: (url: String) -> Long?,
@@ -24,7 +25,7 @@ class DictionaryUpdates(
     data class Update(val dictionary: InstalledDictionary, val revision: String, val downloadUrl: String)
 
     /** Whether [d] can be checked for updates. */
-    fun canUpdate(d: InstalledDictionary) = (d.isUpdatable && d.indexUrl != null) || d.title == CEDICT_TITLE
+    fun canUpdate(d: InstalledDictionary) = updatesByIndex(d) || d.title == CEDICT_TITLE || isKrdict(d)
 
     /** The updates of the [installed] dictionaries; those that can't be checked (offline, say) are left out. */
     fun check(installed: List<InstalledDictionary>): List<Update> = installed.filter(::canUpdate).mapNotNull { d ->
@@ -40,6 +41,11 @@ class DictionaryUpdates(
             if (!isNewer(revision, d.revision)) return null
             return Update(d, revision, index.string("downloadUrl") ?: d.downloadUrl ?: return null)
         }
+        if (isKrdict(d)) {
+            val newest = Krdict.find(fetchText(Krdict.LATEST_URL)) ?: return null
+            val installed = Krdict.dateOf(d.revision) ?: return null
+            return if (newest.date > installed) Update(d, d.revision.replace(installed, newest.date), newest.url) else null
+        }
         if (d.title == CEDICT_TITLE) {
             // Its revision is the date in the file. The export is made after that date, so it
             // counts as newer from the day after on.
@@ -54,6 +60,12 @@ class DictionaryUpdates(
         const val CEDICT_TITLE = "CC-CEDICT"
         const val CEDICT_URL = "https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.zip"
         private const val DAY = 24 * 60 * 60 * 1000L
+
+        /** Whether [d] names an index to update from itself. */
+        fun updatesByIndex(d: InstalledDictionary) = d.isUpdatable && d.indexUrl != null
+
+        /** Whether [d] is KRDICT as downloaded by the app (there is also one without examples). */
+        private fun isKrdict(d: InstalledDictionary) = d.title == Krdict.TITLE && !d.revision.contains("examples")
 
         /**
          * Whether [remote] is a newer revision than [installed]: by their numbers where both are
@@ -113,6 +125,8 @@ class UpdateState(private val updates: DictionaryUpdates, private val repository
 
     /** Whether any installed dictionary can be updated at all. */
     val hasUpdatable: Boolean get() = repository.installed.any(updates::canUpdate)
+
+    fun canUpdate(d: InstalledDictionary): Boolean = updates.canUpdate(d)
 
     /** Checks for updates in the background, unless a check ran within [maxAge] milliseconds. */
     fun check(maxAge: Long = 0L) {

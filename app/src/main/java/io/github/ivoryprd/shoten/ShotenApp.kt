@@ -9,6 +9,7 @@ import io.github.ivoryprd.shoten.dict.DictionaryUpdates
 import io.github.ivoryprd.shoten.dict.UpdateState
 import io.github.ivoryprd.shoten.dict.ImportState
 import io.github.ivoryprd.shoten.lookup.HanjaTable
+import io.github.ivoryprd.shoten.lookup.Language
 import io.github.ivoryprd.shoten.lookup.LookupEngine
 import io.github.ivoryprd.shoten.ocr.CharSuggestions
 import io.github.ivoryprd.shoten.ocr.GlyphRenderer
@@ -50,6 +51,15 @@ class ShotenApp : Application() {
         lookupEngine = LookupEngine(dictionaries.termSource, HanjaTable { assets.open("hanja.txt") })
         ocr = OcrEngine(prefs)
     }
+
+    /** The languages there are dictionaries for. */
+    val installedLanguages: List<Language> get() = Languages.ALL.filter { dictionaries.hasDictionaries(it) }
+
+    /** The languages text on the screen may be in, the likeliest first. */
+    val screenLanguages: List<Language> get() = Languages.ofScreen(prefs.ocrMode, installedLanguages, prefs.lastScreenLanguage)
+
+    /** The language of the search box: the one chosen, or else the first there is a dictionary for. */
+    val searchLanguage: Language get() = prefs.searchLanguage ?: installedLanguages.firstOrNull() ?: Language.JAPANESE
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)

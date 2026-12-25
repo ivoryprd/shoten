@@ -17,10 +17,8 @@ import android.service.voice.VoiceInteractionSession
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
-import io.github.ivoryprd.shoten.OcrMode
 import io.github.ivoryprd.shoten.R
 import io.github.ivoryprd.shoten.ShotenApp
-import io.github.ivoryprd.shoten.lookup.Language
 import io.github.ivoryprd.shoten.ocr.OcrScript
 import io.github.ivoryprd.shoten.overlay.ScreenLookupView
 import io.github.ivoryprd.shoten.overlay.ScreenshotView
@@ -82,10 +80,7 @@ class ShotenSession(context: Context) : VoiceInteractionSession(context), Screen
 
         // Load the OCR model while the screenshot is being taken.
         val app = ShotenApp.get(context)
-        val chinese = app.prefs.ocrMode == OcrMode.CHINESE ||
-            (app.prefs.ocrMode == OcrMode.AUTO && !app.dictionaries.hasDictionaries(Language.JAPANESE) &&
-                app.dictionaries.hasDictionaries(Language.CHINESE))
-        app.ocr.warmUp(if (chinese) OcrScript.CHINESE else OcrScript.JAPANESE)
+        app.ocr.warmUp(OcrScript.of(app.screenLanguages.first()))
 
         val early = SystemClock.elapsedRealtime() - earlyScreenshotTime < EARLY_SCREENSHOT_MAX_AGE
         when {

@@ -43,6 +43,7 @@ class SettingsActivity : Activity() {
                 OcrMode.AUTO to getString(R.string.settings_ocr_auto),
                 OcrMode.JAPANESE to getString(R.string.language_japanese),
                 OcrMode.CHINESE to getString(R.string.language_chinese),
+                OcrMode.KOREAN to getString(R.string.language_korean),
             )
             addView(radioGroup(options.map { it.second }, options.indexOfFirst { it.first == prefs.ocrMode }) { i ->
                 prefs.ocrMode = options[i].first
