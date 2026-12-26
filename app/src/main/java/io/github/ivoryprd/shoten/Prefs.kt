@@ -37,6 +37,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_VERTICAL_TEXT, false)
         set(value) = sp.edit().putBoolean(KEY_VERTICAL_TEXT, value).apply()
 
+    /** Look up English text by finding the words that mean it. */
+    var reverseLookup: Boolean
+        get() = sp.getBoolean(KEY_REVERSE_LOOKUP, false)
+        set(value) = sp.edit().putBoolean(KEY_REVERSE_LOOKUP, value).apply()
+
     var textScale: Float
         get() = sp.getFloat(KEY_TEXT_SCALE, 1f).coerceIn(0.7f, 1.6f)
         set(value) = sp.edit().putFloat(KEY_TEXT_SCALE, value).apply()
@@ -67,6 +72,7 @@ class Prefs(context: Context) {
         private const val KEY_LAST_LANGUAGE = "last_screen_language"
         private const val KEY_SEARCH_LANGUAGE = "search_language"
         private const val KEY_VERTICAL_TEXT = "vertical_text"
+        private const val KEY_REVERSE_LOOKUP = "reverse_lookup"
         private const val KEY_TEXT_SCALE = "text_scale"
         private const val KEY_SHOW_BOXES = "show_text_boxes"
         private const val KEY_SHOW_FREQUENCIES = "show_frequencies"

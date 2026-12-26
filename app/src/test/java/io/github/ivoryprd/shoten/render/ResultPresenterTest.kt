@@ -1,14 +1,18 @@
 package io.github.ivoryprd.shoten.render
 
 import android.app.Application
+import android.graphics.Typeface
 import android.text.Spanned
+import android.text.style.StyleSpan
 import android.view.View
 import io.github.ivoryprd.shoten.Prefs
 import io.github.ivoryprd.shoten.dict.importer.DictionaryMetadata
 import io.github.ivoryprd.shoten.lookup.HanjaTable
 import io.github.ivoryprd.shoten.lookup.Language
 import io.github.ivoryprd.shoten.lookup.LookupEngine
+import io.github.ivoryprd.shoten.lookup.TermGroup
 import io.github.ivoryprd.shoten.testing.MemoryDictionary
+import io.github.ivoryprd.shoten.testing.MemoryMeanings
 import io.github.ivoryprd.shoten.testing.MemoryTermSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,6 +22,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -29,6 +34,9 @@ class ResultPresenterTest {
         override fun onShowNote(text: String) = Unit
         override fun onLookupKanji(character: String) {
             opened += character
+        }
+        override fun onOpenWord(word: TermGroup) {
+            opened += word.expression
         }
     }
     private val theme = RenderTheme(2f, 30f, 0xFF000000.toInt(), 0xFF666666.toInt(), 0xFF3F51B5.toInt(), 0xFF1A62D6.toInt(), 0xFFDDDDDD.toInt(), 0xFF222222.toInt(), false)
@@ -131,5 +139,48 @@ class ResultPresenterTest {
         // Without a kanji dictionary they are plain text.
         val plain = present(words).groups.single().header as Spanned
         assertTrue(plain.getSpans(0, plain.length, ActionSpan::class.java).isEmpty())
+    }
+
+    /** What the entries of [dictionary] that mean [text] look like in the list of them. */
+    private fun gists(text: String, dictionary: MemoryDictionary) = presenter.present(
+        LookupEngine(MemoryTermSource(listOf(dictionary)), null, MemoryMeanings.source(MemoryMeanings(dictionary))).lookupMeaning(text, dictionary.language),
+    ).groups
+
+    private fun RenderedGroup.gist() = (entries.single().blocks.single() as GlossBlock.Text).text as Spanned
+
+    private fun bold(text: Spanned) = text.getSpans(0, text.length, StyleSpan::class.java).filter { it.style == Typeface.BOLD }
+        .map { text.substring(text.getSpanStart(it), text.getSpanEnd(it)) }
+
+    @Test
+    fun wordsFoundByMeaningAreShownInBrief() {
+        val cedict = MemoryDictionary("CC-CEDICT").apply {
+            term("水", "shui3", null, "", "", 0, """["water; river", "to swim (used mostly in 會水|会水[hui4 shui3])", "beverage", "(slang) poor", "surname Shui"]""", null, "")
+            term("浇", "jiao1", "澆", "", "", 0, """["to pour liquid", "to irrigate (using a waterwheel)", "to water"]""", null, "")
+            finish(DictionaryMetadata("CC-CEDICT", "1", 1, Language.CHINESE, "en", readingFormat = "pinyin-numbered"))
+        }
+        val (water, pour) = gists("water", cedict)
+        // The pinyin is beside the word, and that in the meanings is readable too.
+        assertEquals("水  shuǐ", water.header.toString())
+        assertEquals("1\u00A0water; river   2\u00A0to swim (used mostly in 會水|会水[huì shuǐ])   3\u00A0beverage   4\u00A0(slang) poor", water.gist().toString())
+        assertEquals(listOf("water"), bold(water.gist()))
+        // The first meaning and the one that was searched for.
+        assertEquals("浇  澆  jiāo", pour.header.toString())
+        assertEquals("1\u00A0to pour liquid   3\u00A0to water", pour.gist().toString())
+        assertEquals(listOf("water"), bold(pour.gist()))
+        pour.open!!.invoke()
+        assertEquals(listOf("浇"), opened)
+    }
+
+    @Test
+    fun onlyTheStartOfALongFirstMeaningIsShown() {
+        val dictionary = MemoryDictionary("words").apply {
+            term("掛ける", "かける", null, "", "v1", 0, """["to hang up (e.g. a coat, a picture on the wall); to let hang; to suspend (from)", "to phone"]""", null, "")
+            finish(DictionaryMetadata("words", "1", 3, Language.JAPANESE, "en"))
+        }
+        val group = gists("phone", dictionary).single()
+        assertEquals("1\u00A0to hang up (e.g. a coat, a picture on…   2\u00A0to phone", group.gist().toString())
+        assertEquals(Locale.JAPANESE, group.locale)
+        // One meaning needs no number.
+        assertEquals("strong", gists("strong", words).single().gist().toString())
     }
 }

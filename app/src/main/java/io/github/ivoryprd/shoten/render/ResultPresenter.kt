@@ -19,6 +19,8 @@ import io.github.ivoryprd.shoten.lookup.LookupResult
 import io.github.ivoryprd.shoten.lookup.Pinyin
 import io.github.ivoryprd.shoten.lookup.TermGroup
 import io.github.ivoryprd.shoten.lookup.TermMetaRow
+import io.github.ivoryprd.shoten.reverse.GlossReader
+import io.github.ivoryprd.shoten.reverse.MeaningQuery
 import io.github.ivoryprd.shoten.util.Cjk
 import java.util.Locale
 
@@ -33,6 +35,8 @@ class RenderedGroup(
     val badges: CharSequence?,
     val entries: List<RenderedEntry>,
     val locale: Locale,
+    /** Opens the word's entries, if [entries] only has the gist of them (in a list of words found by their meaning). */
+    val open: (() -> Unit)? = null,
 )
 
 class RenderedKanji(val character: String, val body: CharSequence, val dictionaryTitle: String, val locale: Locale)
@@ -46,45 +50,93 @@ class ResultPresenter(private val theme: RenderTheme, private val prefs: Prefs, 
     fun present(result: LookupResult, maxGroups: Int = Int.MAX_VALUE): RenderedResult {
         // Kanji in headwords open their entries if there is a kanji dictionary (for hanja, there always is).
         val kanjiLinks = result.kanji.isNotEmpty() || result.language == Language.KOREAN
-        val groups = result.groups.take(maxGroups).map { presentGroup(it, result.language, kanjiLinks) }
+        val groups = result.groups.take(maxGroups).map {
+            if (result.meaning != null) presentGist(it, result.language, result.meaning) else presentGroup(it, result.language, kanjiLinks)
+        }
         val kanji = result.hanja.map { presentHanja(it) } + result.kanji.map { presentKanji(it) }
         return RenderedResult(result, groups, kanji)
     }
 
-    private fun presentGroup(g: TermGroup, language: Language, kanjiLinks: Boolean): RenderedGroup {
-        val chinese = language == Language.CHINESE || g.entries.first().row.dictionary.language == Language.CHINESE
-        val korean = !chinese && (language == Language.KOREAN || g.entries.first().row.dictionary.language == Language.KOREAN)
-        val locale = when {
+    /** How a word is shown: with furigana, the hanja above it, or the traditional characters and the pinyin. */
+    private inner class Headword(g: TermGroup, language: Language, kanjiLinks: Boolean) {
+        private val chinese = language == Language.CHINESE || g.entries.first().row.dictionary.language == Language.CHINESE
+        private val korean = !chinese && (language == Language.KOREAN || g.entries.first().row.dictionary.language == Language.KOREAN)
+        val locale: Locale = when {
             korean -> Locale.KOREAN
             !chinese -> Locale.JAPANESE
             g.alt != null && looksTraditional(g.expression, g.alt) -> Locale.TRADITIONAL_CHINESE
             else -> Locale.SIMPLIFIED_CHINESE
         }
-        val header = SpannableStringBuilder()
-        var subtitle: CharSequence? = null
-        // The hanja shown with a Korean headword, all that its entries give.
+        val text = SpannableStringBuilder()
+        val pinyin: CharSequence? = if (chinese) pinyin(g.reading, g.entries.first().row.dictionary.readingFormat == "pinyin-numbered") else null
+
+        /** The hanja shown with a Korean headword, all that its entries give. */
         var hanja: String? = null
-        if (chinese) {
-            header.append(g.expression)
-            if (g.alt != null && g.alt != g.expression) {
-                val s = header.length
-                header.append("  ").append(g.alt)
-                header.setSpan(ForegroundColorSpan(theme.mutedColor), s, header.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                header.setSpan(RelativeSizeSpan(0.8f), s, header.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            subtitle = pinyin(g.reading, g.entries.first().row.dictionary.readingFormat == "pinyin-numbered")
-        } else if (korean) {
-            hanja = koreanHeader(header, g, kanjiLinks)
-        } else {
-            for (segment in Furigana.distribute(g.expression, g.reading)) {
-                val s = header.length
-                header.append(segment.text)
-                if (segment.ruby != null) {
-                    header.setSpan(RubySpan(segment.ruby, 0.5f, theme.mutedColor), s, header.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            private set
+
+        init {
+            if (chinese) {
+                text.append(g.expression)
+                if (g.alt != null && g.alt != g.expression) {
+                    val s = text.length
+                    text.append("  ").append(g.alt)
+                    text.setSpan(ForegroundColorSpan(theme.mutedColor), s, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    text.setSpan(RelativeSizeSpan(0.8f), s, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
+            } else if (korean) {
+                hanja = koreanHeader(text, g, kanjiLinks)
+            } else {
+                for (segment in Furigana.distribute(g.expression, g.reading)) {
+                    val s = text.length
+                    text.append(segment.text)
+                    if (segment.ruby != null) {
+                        text.setSpan(RubySpan(segment.ruby, 0.5f, theme.mutedColor), s, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                }
+                if (kanjiLinks) linkKanji(text, 0)
             }
-            if (kanjiLinks) linkKanji(header, 0)
         }
+    }
+
+    /** A word found by its meaning: what it means in brief, with what was searched for in bold. */
+    private fun presentGist(g: TermGroup, language: Language, query: MeaningQuery): RenderedGroup {
+        val head = Headword(g, language, false)
+        head.pinyin?.let {
+            val s = head.text.length
+            head.text.append("  ").append(it)
+            head.text.setSpan(RelativeSizeSpan(0.8f), s, head.text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        // Of several dictionaries, the one that says it best.
+        val (row, meanings, best) = g.entries.map { match ->
+            val meanings = GlossReader.read(match.row.glossary, match.row.definitionTags, withText = true)
+            Triple(match.row, meanings, query.best(meanings.glosses))
+        }.maxBy { it.third?.second ?: 0f }
+        val gist = SpannableStringBuilder()
+        fun sense(index: Int, room: Int) {
+            if (gist.isNotEmpty()) gist.append("   ")
+            if (meanings.senses.size > 1) {
+                val s = gist.length
+                gist.append("${index + 1}\u00A0")
+                gist.setSpan(ForegroundColorSpan(theme.accentColor), s, gist.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            val text = meanings.senses[index].let { if (row.dictionary.readingFormat == "pinyin-numbered") Pinyin.convertBracketed(it) else it }
+            gist.append(if (text.length > room) text.take(room).substringBeforeLast(' ').trimEnd(';', ',', ' ') + "…" else text)
+        }
+        // Its first meanings or, if the one searched for comes later, the first and that one.
+        val found = best?.first?.sense ?: 0
+        if (found == 0) {
+            for (i in meanings.senses.indices.take(MAX_SENSES)) sense(i, Int.MAX_VALUE)
+        } else {
+            sense(0, SHORT_SENSE)
+            sense(found, Int.MAX_VALUE)
+        }
+        for (range in query.matchesIn(gist)) gist.setSpan(StyleSpan(Typeface.BOLD), range.first, range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        val entry = RenderedEntry(displayTitle(row.dictionary.title), null, listOf(GlossBlock.Text(gist)))
+        return RenderedGroup(head.text, null, g.expression, null, null, listOf(entry), head.locale) { links.onOpenWord(g) }
+    }
+
+    private fun presentGroup(g: TermGroup, language: Language, kanjiLinks: Boolean): RenderedGroup {
+        val head = Headword(g, language, kanjiLinks)
 
         val reasons = if (g.reasons.isEmpty()) null else SpannableStringBuilder(g.reasons.joinToString(" › ")).also {
             it.setSpan(ForegroundColorSpan(theme.mutedColor), 0, it.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -99,10 +151,10 @@ class ResultPresenter(private val theme: RenderTheme, private val prefs: Prefs, 
                 val info = row.dictionary.tag(name)
                 chip(tags, DictionaryDb.normalizeTagName(name), tagColor(info?.category))
             }
-            RenderedEntry(displayTitle(row.dictionary.title), if (tags.isEmpty()) null else tags, glossary.render(row, hanja))
+            RenderedEntry(displayTitle(row.dictionary.title), if (tags.isEmpty()) null else tags, glossary.render(row, head.hanja))
         }
 
-        return RenderedGroup(header, subtitle, g.expression, reasons, badges(g), entries, locale)
+        return RenderedGroup(head.text, head.pinyin, g.expression, reasons, badges(g), entries, head.locale)
     }
 
     /**
@@ -167,9 +219,6 @@ class ResultPresenter(private val theme: RenderTheme, private val prefs: Prefs, 
         }
         return if (sb.isEmpty()) null else sb
     }
-
-    /** The title without a trailing revision, e.g. "Jitendex.org [2025-10-01]" becomes "Jitendex.org". */
-    private fun displayTitle(title: String): String = title.replace(REVISION_SUFFIX, "").ifBlank { title }
 
     private fun shortTitle(meta: TermMetaRow): String {
         val title = meta.dictionary.title
@@ -386,6 +435,10 @@ class ResultPresenter(private val theme: RenderTheme, private val prefs: Prefs, 
         private val REVISION_SUFFIX = Regex("\\s*\\[[^\\]]*]\\s*$")
         private const val WORD_JOINER = "\u2060"
         private val KANJI_FACTS = setOf("strokes", "grade", "jlpt", "freq")
+
+        /** How many senses the gist of a word has, and how many letters its first one if another is what was searched for. */
+        private const val MAX_SENSES = 4
+        private const val SHORT_SENSE = 40
         private val SMALL_KANA = "ゃゅょぁぃぅぇぉゎャュョァィゥェォヮ".toSet()
         private val TONE_COLORS = listOf(null, 0xFFE53935.toInt(), 0xFF43A047.toInt(), 0xFF1E88E5.toInt(), 0xFF8E24AA.toInt(), 0xFF757575.toInt())
         private val MARKED_TONES: Map<Char, Int> = buildMap {
@@ -393,6 +446,9 @@ class ResultPresenter(private val theme: RenderTheme, private val prefs: Prefs, 
                 chars.forEach { put(it, i + 1) }
             }
         }
+
+        /** The [title] of a dictionary without a trailing revision: "Jitendex.org [2025-10-01]" becomes "Jitendex.org". */
+        fun displayTitle(title: String): String = title.replace(REVISION_SUFFIX, "").ifBlank { title }
 
         /** Common characters that only exist in traditional Chinese. */
         private const val TRADITIONAL_HINTS = "們個來這說時國會學對還過麼沒裡開關與為從當經長門問間現發見電話車書東無點萬實寫歡麗體聽讀機業應樣邊頭題總給親樂員氣變龍語覺進運動區處議認識續傳統圖館"

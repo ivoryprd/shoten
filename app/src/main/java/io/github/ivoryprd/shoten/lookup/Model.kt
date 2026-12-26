@@ -1,5 +1,7 @@
 package io.github.ivoryprd.shoten.lookup
 
+import io.github.ivoryprd.shoten.reverse.MeaningQuery
+
 /** The language of a dictionary's headwords, which decides how text is scanned. */
 enum class Language(val code: String) {
     JAPANESE("ja"),
@@ -52,7 +54,8 @@ class TermRow(
     val score: Int,
     val sequence: Long?,
     val termTags: String,
-    private val glossaryData: ByteArray,
+    /** The glossary as the dictionary stores it. */
+    val glossaryData: ByteArray,
 ) {
     /** Glossary items: strings, structured content objects, or [term, [rules]] redirects. */
     val glossary: List<Any?> by lazy { dictionary.decodeGlossary(glossaryData) }
@@ -122,10 +125,24 @@ class LookupResult(
     val matchStart: Int = 0,
     /** The hanja of the word that was found, from the app's own table (Korean only). */
     val hanja: List<HanjaEntry> = emptyList(),
+    /** The English that [groups] were found by, if this is a reverse lookup. */
+    val meaning: MeaningQuery? = null,
 ) {
     /** The length of the word that was found: the first group is the longest match. */
     val matchLength: Int get() = groups.firstOrNull()?.sourceLength ?: 0
     val isEmpty: Boolean get() = groups.isEmpty() && kanji.isEmpty() && hanja.isEmpty()
+
+    /** The same with [word] before others that are written like it (上手 is じょうず, うわて or かみて). */
+    fun startingWith(word: TermGroup): LookupResult {
+        val sorted = groups.sortedBy { g ->
+            when {
+                g.expression != word.expression || g.reading != word.reading -> 2
+                g.alt != word.alt -> 1
+                else -> 0
+            }
+        }
+        return LookupResult(text, language, sorted, kanji, matchStart, hanja, meaning)
+    }
 
     companion object {
         fun empty(text: String, language: Language) = LookupResult(text, language, emptyList(), emptyList())

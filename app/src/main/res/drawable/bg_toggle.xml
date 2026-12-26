@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A round button that is filled while it is on (selected). -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="?android:attr/colorControlHighlight">
+    <item android:id="@android:id/mask">
+        <inset android:inset="6dp">
+            <shape android:shape="oval">
+                <solid android:color="@android:color/white" />
+            </shape>
+        </inset>
+    </item>
+    <item>
+        <selector android:enterFadeDuration="150" android:exitFadeDuration="150">
+            <item android:state_selected="true">
+                <inset android:inset="6dp">
+                    <shape android:shape="oval">
+                        <solid android:color="@color/accent" />
+                    </shape>
+                </inset>
+            </item>
+            <item android:drawable="@android:color/transparent" />
+        </selector>
+    </item>
+</ripple>

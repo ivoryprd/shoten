@@ -28,6 +28,7 @@ import io.github.ivoryprd.shoten.lookup.Language
 import io.github.ivoryprd.shoten.lookup.LookupResult
 import io.github.ivoryprd.shoten.render.ActionSpan
 import io.github.ivoryprd.shoten.render.ResultsView
+import io.github.ivoryprd.shoten.reverse.English
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import java.util.Locale
@@ -91,7 +92,7 @@ class TextLookupActivity : Activity() {
             setOnClickListener {
                 showLanguageMenu(this, language) {
                     language = it
-                    lookupAt(start)
+                    lookupAt(start, phrase = start == 0)
                 }
             }
         }
@@ -116,15 +117,17 @@ class TextLookupActivity : Activity() {
 
         lookups = LookupController(this, scope, resultsView, object : LookupController.Listener {
             override fun onResult(result: LookupResult, nested: Boolean) {
-                if (!nested) updateText(if (result.language == Language.KOREAN) result.matchStart else start, result.matchLength)
+                if (!nested) updateText(if (result.language == Language.KOREAN || result.meaning != null) result.matchStart else start, result.matchLength)
                 updateBackHandling()
             }
+
+            override fun onReverseLookup() = lookupAt(start, phrase = start == 0)
 
             override fun onLeaving() = finish()
         })
         val chosen = app.prefs.ocrMode.language ?: app.searchLanguage
         language = Languages.ofText(text, app.installedLanguages, chosen)
-        lookupAt(0)
+        lookupAt(0, phrase = true)
     }
 
     // Back returns from links and kanji opened from the results. Android 13+ uses
@@ -173,8 +176,11 @@ class TextLookupActivity : Activity() {
         }.orEmpty()
     }
 
-    /** Looks up the text from the character at [index] on or, in Korean, the word that it is in. */
-    private fun lookupAt(index: Int) {
+    /**
+     * Looks up the text from the character at [index] on or, in Korean, the word that it is in.
+     * An English word, or a [phrase], is looked up by its meaning if that is wanted.
+     */
+    private fun lookupAt(index: Int, phrase: Boolean = false) {
         start = index
         languageChip.setText(language.ownName)
         textView.textLocale = when (language) {
@@ -183,7 +189,14 @@ class TextLookupActivity : Activity() {
             else -> Locale.JAPANESE
         }
         updateText(index, 0)
-        if (language == Language.KOREAN) {
+        val english = when {
+            !app.prefs.reverseLookup -> null
+            phrase && English.isMeaning(text) -> if (text.count { it.isWhitespace() } < MAX_PHRASE) text.indices else English.firstWord(text)
+            else -> English.wordAt(text, index)
+        }
+        if (english != null) {
+            lookups.lookupMeaning(text, language, english)
+        } else if (language == Language.KOREAN) {
             // Unlike on the screen, line breaks are where the text has them: never in a word.
             lookups.lookup(text.replace('\n', ' '), language, at = index)
         } else {
@@ -229,5 +242,8 @@ class TextLookupActivity : Activity() {
 
     companion object {
         private const val MAX_TEXT = 300
+
+        /** Up to how many English words are looked up as one. */
+        private const val MAX_PHRASE = 4
     }
 }

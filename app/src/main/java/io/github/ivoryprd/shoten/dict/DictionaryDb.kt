@@ -11,10 +11,11 @@ import io.github.ivoryprd.shoten.lookup.TermRow
 import io.github.ivoryprd.shoten.util.Json
 import io.github.ivoryprd.shoten.util.asJsonArray
 import io.github.ivoryprd.shoten.util.asJsonObject
+import java.io.Closeable
 import java.io.File
 
 /** Read-only access to one installed dictionary database. */
-class DictionaryDb(val file: File, override val id: String) : DictionaryRef {
+class DictionaryDb(val file: File, override val id: String) : DictionaryRef, Closeable {
     private val db: SQLiteDatabase = SQLiteDatabase.openDatabase(
         file.path, null, SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
     )
@@ -47,6 +48,9 @@ class DictionaryDb(val file: File, override val id: String) : DictionaryRef {
 
     override fun decodeGlossary(data: ByteArray): List<Any?> = Json.parse(codec.decode(data)).asJsonArray() ?: emptyList()
 
+    /** For decoding many glossaries, on one thread. */
+    fun glossaryDecoder(): GlossaryCodec.Decoder = codec.Decoder()
+
     override fun tag(name: String): TagInfo? = tags[normalizeTagName(name)]
 
     fun findTerms(keys: Collection<String>, includeReadings: Boolean): List<TermRow> {
@@ -64,6 +68,23 @@ class DictionaryDb(val file: File, override val id: String) : DictionaryRef {
     }
 
     fun findTermsByExpression(expressions: Collection<String>): List<TermRow> = findTerms(expressions, false)
+
+    fun terms(rowIds: Collection<Long>): List<TermRow> {
+        val out = ArrayList<TermRow>(rowIds.size)
+        for (chunk in rowIds.chunked(MAX_KEYS_PER_QUERY)) {
+            db.rawQuery("$TERM_COLUMNS WHERE id IN (${chunk.joinToString(",")})", null).use { c -> while (c.moveToNext()) out.add(readTerm(c)) }
+        }
+        return out
+    }
+
+    /** The terms with row ids [from] to [to], in order. */
+    fun terms(from: Long, to: Long): List<TermRow> {
+        val out = ArrayList<TermRow>()
+        db.rawQuery("$TERM_COLUMNS WHERE id BETWEEN $from AND $to ORDER BY id", null).use { c -> while (c.moveToNext()) out.add(readTerm(c)) }
+        return out
+    }
+
+    val lastTerm: Long get() = db.rawQuery("SELECT MAX(id) FROM terms", null).use { c -> if (c.moveToFirst()) c.getLong(0) else 0 }
 
     fun findTermMeta(expressions: Collection<String>): List<TermMetaRow> {
         val out = ArrayList<TermMetaRow>()
@@ -105,7 +126,7 @@ class DictionaryDb(val file: File, override val id: String) : DictionaryRef {
 
     fun info(key: String): String? = info[key]
 
-    fun close() {
+    override fun close() {
         db.close()
     }
 

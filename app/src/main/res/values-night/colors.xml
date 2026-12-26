@@ -8,5 +8,6 @@
     <color name="link">#FF8AB4F8</color>
     <color name="chip_background">#FF34363F</color>
     <color name="chip_text">#FFE1E2EA</color>
+    <color name="error">#FFF2B8B5</color>
     <color name="divider">#26FFFFFF</color>
 </resources>

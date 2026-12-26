@@ -18,6 +18,7 @@ import android.widget.TextView
 import io.github.ivoryprd.shoten.OcrMode
 import io.github.ivoryprd.shoten.R
 import io.github.ivoryprd.shoten.ShotenApp
+import io.github.ivoryprd.shoten.dict.ImportService
 
 class SettingsActivity : Activity() {
     private val prefs by lazy { ShotenApp.get(this).prefs }
@@ -56,6 +57,13 @@ class SettingsActivity : Activity() {
             val sizes = listOf(0.85f to R.string.settings_text_small, 1f to R.string.settings_text_normal, 1.2f to R.string.settings_text_large)
             val current = sizes.indices.minByOrNull { kotlin.math.abs(sizes[it].first - prefs.textScale) } ?: 1
             addView(radioGroup(sizes.map { getString(it.second) }, current) { i -> prefs.textScale = sizes[i].first })
+        })
+
+        content.addView(card().apply {
+            addView(switch(R.string.reverse_lookup, R.string.reverse_lookup_summary, prefs.reverseLookup) {
+                prefs.reverseLookup = it
+                ImportService.prepareReverseLookup(this@SettingsActivity)
+            })
         })
 
         content.addView(card().apply {

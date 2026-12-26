@@ -1,5 +1,8 @@
 package io.github.ivoryprd.shoten.lookup
 
+import io.github.ivoryprd.shoten.reverse.MeaningQuery
+import io.github.ivoryprd.shoten.reverse.MeaningSource
+import io.github.ivoryprd.shoten.reverse.ReverseLookup
 import io.github.ivoryprd.shoten.util.Cjk
 import io.github.ivoryprd.shoten.util.Hangul
 import kotlin.math.abs
@@ -9,8 +12,9 @@ import kotlin.math.abs
  * prefix of the text is tried (longest first), Japanese prefixes are also deinflected, and the
  * longest matches are shown first. Korean goes by whole words instead (see [KoreanLookup]).
  */
-class LookupEngine(private val source: TermSource, private val hanja: HanjaTable? = null) {
+class LookupEngine(private val source: TermSource, private val hanja: HanjaTable? = null, meanings: MeaningSource? = null) {
     private val korean = KoreanLookup(source)
+    private val reverse = meanings?.let { ReverseLookup(it) }
 
     private class Candidate(val sourceLength: Int, val conditions: Int, val reasons: List<String>, val variant: Int)
 
@@ -29,7 +33,7 @@ class LookupEngine(private val source: TermSource, private val hanja: HanjaTable
         val japanese = language == Language.JAPANESE
         if (japanese) {
             val fixed = Cjk.fixKatakanaLookalikes(text)
-            val variants = listOf(text, Cjk.katakanaToHiragana(text), fixed, Cjk.katakanaToHiragana(fixed)).distinct()
+            val variants = listOf(text, Cjk.katakanaToHiragana(text), fixed, Cjk.katakanaToHiragana(fixed), Cjk.toFullWidth(text)).distinct()
             variants.forEachIndexed { variantIndex, variant ->
                 for (end in ends.asReversed()) {
                     for (d in Deinflector.deinflect(variant.substring(0, end))) {
@@ -98,6 +102,21 @@ class LookupEngine(private val source: TermSource, private val hanja: HanjaTable
         return LookupResult(found.text, Language.KOREAN, groups, hanjaRows(characters), start, characters.mapNotNull { hanja?.get(it) })
     }
 
+    /**
+     * Reverse lookup: the words of [language] that mean the English part of [context] from [start]
+     * to [end]. Words that are written like it themselves (ＣＤ) come first.
+     */
+    fun lookupMeaning(context: String, language: Language, start: Int = 0, end: Int = context.length, maxGroups: Int = MAX_GROUPS): LookupResult {
+        val text = context.substring(start, end).trim()
+        val query = MeaningQuery(text)
+        val found = LinkedHashMap<String, TermMatch>()
+        val written = if (language == Language.JAPANESE) setOf(text, Cjk.toFullWidth(text)) else setOf(text)
+        for (row in source.findTerms(written, language, includeReadings = false)) put(found, TermMatch(row, end - start, emptyList(), 0, false), MATCH_ORDER)
+        resolveRedirects(found, MATCH_ORDER)
+        for (match in reverse?.find(query, language, end - start).orEmpty()) found.putIfAbsent(keyOf(match), match)
+        return LookupResult(context, language, group(found.values, maxGroups), emptyList(), start, meaning = query)
+    }
+
     /** The entries for the [character] in kanji dictionaries or, for Korean, also in the app's own table of hanja. */
     fun lookupKanji(character: String, language: Language): LookupResult {
         if (language != Language.KOREAN) return LookupResult(character, language, emptyList(), source.findKanji(listOf(character), language))
@@ -112,8 +131,10 @@ class LookupEngine(private val source: TermSource, private val hanja: HanjaTable
     private fun hanjaRows(characters: List<String>): List<KanjiRow> =
         if (characters.isEmpty()) emptyList() else source.findKanji(characters, Language.KOREAN).sortedBy { characters.indexOf(it.character) }
 
+    private fun keyOf(match: TermMatch): String = match.row.dictionary.id + ':' + match.row.rowId
+
     private fun put(best: MutableMap<String, TermMatch>, match: TermMatch, order: Comparator<TermMatch>) {
-        val key = match.row.dictionary.id + ':' + match.row.rowId
+        val key = keyOf(match)
         val existing = best[key]
         if (existing == null || order.compare(match, existing) < 0) best[key] = match
     }
@@ -161,7 +182,7 @@ class LookupEngine(private val source: TermSource, private val hanja: HanjaTable
         }
     }
 
-    private fun group(sorted: List<TermMatch>, maxGroups: Int): List<TermGroup> {
+    private fun group(sorted: Collection<TermMatch>, maxGroups: Int): List<TermGroup> {
         val groups = LinkedHashMap<String, MutableList<TermMatch>>()
         for (m in sorted) {
             // Korean words that only their hanja tell apart (사과 沙果 and 謝過) are separate, as kanji words are.
@@ -241,12 +262,13 @@ class LookupEngine(private val source: TermSource, private val hanja: HanjaTable
             return out.toString()
         }
 
+        /** Where words from the start of [text] on may end: not within Latin ones (the N of NHK) or numbers. */
         private fun codePointEnds(text: String): List<Int> {
             val ends = ArrayList<Int>()
             var i = 0
             while (i < text.length) {
                 i += Character.charCount(text.codePointAt(i))
-                ends.add(i)
+                if (i == text.length || !Cjk.isLatin(text[i - 1]) || !Cjk.isLatin(text[i])) ends.add(i)
             }
             return ends
         }

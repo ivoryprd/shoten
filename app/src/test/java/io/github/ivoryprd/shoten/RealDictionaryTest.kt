@@ -7,6 +7,7 @@ import io.github.ivoryprd.shoten.lookup.Language
 import io.github.ivoryprd.shoten.lookup.LookupEngine
 import io.github.ivoryprd.shoten.lookup.LookupResult
 import io.github.ivoryprd.shoten.testing.MemoryDictionary
+import io.github.ivoryprd.shoten.testing.MemoryMeanings
 import io.github.ivoryprd.shoten.testing.MemoryTermSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -63,6 +64,14 @@ class RealDictionaryTest {
         return LookupEngine(MemoryTermSource(listOf(dict!!)), hanja).lookup(text.replace("|", ""), Language.KOREAN, at = at.coerceAtLeast(0))
     }
 
+    /** Asserts what is found first for each English text. */
+    private fun assertMeanings(dict: MemoryDictionary?, vararg expected: Pair<String, String>) {
+        assumeTrue("Dictionary not available", dict != null)
+        val engine = LookupEngine(MemoryTermSource(listOf(dict!!)), null, MemoryMeanings.source(MemoryMeanings(dict)))
+        val found = expected.map { (english, _) -> english to engine.lookupMeaning(english, dict.language).groups.map { it.expression } }
+        assertEquals(expected.toList(), found.map { (english, words) -> english to words.firstOrNull() })
+    }
+
     private fun assertTop(result: LookupResult, expression: String, reading: String? = null, length: Int? = null) {
         val top = result.groups.firstOrNull()
         val summary = result.groups.take(5).map { "${it.expression}[${it.reading}] ${it.sourceLength} ${it.reasons}" }
@@ -112,6 +121,28 @@ class RealDictionaryTest {
         assertEquals("ありがとうございました", arigatou.groups[0].reading)
         assertEquals(11, arigatou.groups[0].sourceLength)
     }
+
+    @Test
+    fun japaneseByMeaning() = assertMeanings(
+        jitendex,
+        "cat" to "猫", "to eat" to "食べる", "went" to "行く", "children" to "子供", "bought" to "買う", "beautiful" to "美しい", "expensive" to "高い",
+        "give up" to "諦める", "look for" to "探す", "post office" to "郵便局", "washing machine" to "洗濯機", "weather" to "天気", "colour" to "色",
+        "library" to "図書館", "newspaper" to "新聞", "tomorrow" to "明日", "umbrella" to "傘",
+    )
+
+    @Test
+    fun chineseByMeaning() = assertMeanings(
+        cedict,
+        "cat" to "猫", "to eat" to "吃", "went" to "去", "to drink" to "喝", "bought" to "买", "expensive" to "贵", "give up" to "放弃", "post office" to "邮局",
+        "washing machine" to "洗衣机", "weather" to "天气", "traffic lights" to "红绿灯", "library" to "图书馆", "happy" to "快乐", "tomorrow" to "明天", "umbrella" to "伞",
+    )
+
+    @Test
+    fun koreanByMeaning() = assertMeanings(
+        krdict,
+        "cat" to "고양이", "water" to "물", "to eat" to "먹다", "went" to "가다", "bought" to "사다", "beautiful" to "아름답다", "expensive" to "비싸다", "look for" to "찾다",
+        "post office" to "우체국", "washing machine" to "세탁기", "weather" to "날씨", "library" to "도서관", "to be hungry" to "고프다", "quickly" to "빨리", "umbrella" to "우산",
+    )
 
     @Test
     fun ocrQuirks() {

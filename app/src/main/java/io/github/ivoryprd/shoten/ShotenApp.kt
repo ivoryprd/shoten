@@ -48,7 +48,7 @@ class ShotenApp : Application() {
         super.onCreate()
         prefs = Prefs(this)
         dictionaries = DictionaryRepository(File(filesDir, "dictionaries"))
-        lookupEngine = LookupEngine(dictionaries.termSource, HanjaTable { assets.open("hanja.txt") })
+        lookupEngine = LookupEngine(dictionaries.termSource, HanjaTable { assets.open("hanja.txt") }, dictionaries.meaningSource)
         ocr = OcrEngine(prefs)
     }
 

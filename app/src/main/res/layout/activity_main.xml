@@ -76,10 +76,20 @@
                 android:importantForAutofill="no"
                 android:inputType="text"
                 android:paddingStart="12dp"
-                android:paddingEnd="8dp"
+                android:paddingEnd="4dp"
                 android:textColor="@color/text_primary"
                 android:textColorHint="@color/text_secondary"
                 android:textSize="17sp" />
+
+            <ImageButton
+                android:id="@+id/search_reverse"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginEnd="2dp"
+                android:background="@drawable/bg_toggle"
+                android:contentDescription="@string/reverse_lookup"
+                android:src="@drawable/ic_swap"
+                android:tooltipText="@string/reverse_lookup" />
 
             <TextView
                 android:id="@+id/search_language"
@@ -149,15 +159,19 @@
 
         <LinearLayout
             android:id="@+id/dictionary_card"
-            style="@style/Shoten.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp">
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:paddingTop="16dp"
+            android:paddingBottom="6dp">
 
             <TextView
                 style="@style/Shoten.Title"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
                 android:text="@string/dictionaries_title" />
 
             <TextView
@@ -165,53 +179,23 @@
                 style="@style/Shoten.Body"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp" />
+                android:layout_marginStart="16dp"
+                android:layout_marginTop="6dp"
+                android:layout_marginEnd="16dp" />
 
-            <Button
-                android:id="@+id/get_jitendex"
-                style="@style/Shoten.Button"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="@string/get_jitendex" />
-
-            <Button
-                android:id="@+id/get_cedict"
-                style="@style/Shoten.Button"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/get_cedict" />
-
-            <Button
-                android:id="@+id/get_krdict"
-                style="@style/Shoten.Button"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/get_krdict" />
-
-            <TextView
-                android:id="@+id/import_status"
-                style="@style/Shoten.Body"
+            <!-- The dictionaries to start with, or what is being downloaded. -->
+            <LinearLayout
+                android:id="@+id/dictionary_rows"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:visibility="gone" />
-
-            <ProgressBar
-                android:id="@+id/import_progress"
-                style="@android:style/Widget.Material.ProgressBar.Horizontal"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:max="1000"
-                android:visibility="gone" />
+                android:orientation="vertical" />
 
             <Button
                 android:id="@+id/manage_dictionaries"
                 style="@style/Shoten.TextButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="-12dp"
-                android:text="@string/action_manage_dictionaries" />
+                android:layout_marginStart="4dp" />
         </LinearLayout>
 
         <LinearLayout

@@ -1,6 +1,7 @@
 package io.github.ivoryprd.shoten.dict
 
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.util.zip.DataFormatException
 import java.util.zip.Deflater
 import java.util.zip.Inflater
@@ -42,23 +43,29 @@ class GlossaryCodec(val presetDictionary: ByteArray?) {
         }
     }
 
-    fun decode(data: ByteArray): String {
-        if (data.isEmpty()) return "[]"
-        return when (data[0]) {
-            RAW -> String(data, 1, data.size - 1, Charsets.UTF_8)
-            DEFLATE_DICT -> inflate(data, presetDictionary ?: throw DataFormatException("Missing preset dictionary"))
-            DEFLATE -> inflate(data, null)
-            else -> throw DataFormatException("Unknown glossary encoding ${data[0]}")
-        }
-    }
+    fun decode(data: ByteArray): String = Decoder().use { it.decode(data) }
 
-    private fun inflate(data: ByteArray, dict: ByteArray?): String {
-        val inflater = Inflater(true)
-        try {
+    /** Decodes many glossaries faster than [decode], which prepares anew for each. Not thread safe. */
+    inner class Decoder : Closeable {
+        private var inflater: Inflater? = null
+        private val buffer = ByteArray(16 * 1024)
+        private val out = ByteArrayOutputStream(16 * 1024)
+
+        fun decode(data: ByteArray): String {
+            if (data.isEmpty()) return "[]"
+            return when (data[0]) {
+                RAW -> String(data, 1, data.size - 1, Charsets.UTF_8)
+                DEFLATE_DICT -> inflate(data, presetDictionary ?: throw DataFormatException("Missing preset dictionary"))
+                DEFLATE -> inflate(data, null)
+                else -> throw DataFormatException("Unknown glossary encoding ${data[0]}")
+            }
+        }
+
+        private fun inflate(data: ByteArray, dict: ByteArray?): String {
+            val inflater = inflater?.also { it.reset() } ?: Inflater(true).also { inflater = it }
             if (dict != null) inflater.setDictionary(dict)
             inflater.setInput(data, 1, data.size - 1)
-            val out = ByteArrayOutputStream(data.size * 6)
-            val buffer = ByteArray(16 * 1024)
+            out.reset()
             var fedPadding = false
             while (!inflater.finished()) {
                 val n = inflater.inflate(buffer)
@@ -74,8 +81,11 @@ class GlossaryCodec(val presetDictionary: ByteArray?) {
                 }
             }
             return out.toString(Charsets.UTF_8.name())
-        } finally {
-            inflater.end()
+        }
+
+        override fun close() {
+            inflater?.end()
+            inflater = null
         }
     }
 

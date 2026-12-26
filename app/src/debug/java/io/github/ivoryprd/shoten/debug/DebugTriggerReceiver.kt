@@ -15,6 +15,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.icu.text.BreakIterator
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.text.SpannableStringBuilder
@@ -30,8 +31,7 @@ import android.widget.TextView
 import com.google.mlkit.vision.common.InputImage
 import io.github.ivoryprd.shoten.ShotenApp
 import io.github.ivoryprd.shoten.assist.ShotenAssistService
-import io.github.ivoryprd.shoten.dict.DictionaryInstaller
-import io.github.ivoryprd.shoten.dict.importer.ImportProgress
+import io.github.ivoryprd.shoten.dict.ImportService
 import io.github.ivoryprd.shoten.lookup.Language
 import io.github.ivoryprd.shoten.ocr.Box
 import io.github.ivoryprd.shoten.ocr.CharSuggestions
@@ -49,7 +49,8 @@ import kotlinx.coroutines.launch
  * Debug builds only: test hooks for driving the app from adb (the component must be named
  * explicitly, e.g. `am broadcast -n <package>/io.github.ivoryprd.shoten.debug.DebugTriggerReceiver`).
  *  - SHOW_SCREEN_LOOKUP opens the screen lookup without the assist gesture.
- *  - IMPORT_DICTIONARY imports the file at the "path" extra.
+ *  - IMPORT_DICTIONARY imports the file at the "path" extra, as if it had been picked in the app
+ *    (which must be on the screen).
  *  - OCR_FILE runs text recognition on the image at the "path" extra and logs the result (with
  *    the "vertical" extra, as vertical text; with "chars", every character's box; with "script"
  *    "zh" or "ko", the Chinese or Korean recognizer).
@@ -156,15 +157,7 @@ class DebugTriggerReceiver : BroadcastReceiver() {
             }
             ACTION_IMPORT -> {
                 val path = intent.getStringExtra("path") ?: return
-                val app = ShotenApp.get(context)
-                Thread {
-                    try {
-                        val installed = DictionaryInstaller(app.dictionaries).install(File(path), ImportProgress.None)
-                        Log.i(TAG, "Imported ${installed.title} (${installed.terms} terms)")
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Import failed", e)
-                    }
-                }.start()
+                ImportService.import(context, Uri.fromFile(File(path)))
             }
         }
     }

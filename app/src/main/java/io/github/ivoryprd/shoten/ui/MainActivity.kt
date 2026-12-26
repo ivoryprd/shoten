@@ -1,10 +1,8 @@
 package io.github.ivoryprd.shoten.ui
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -18,7 +16,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.ProgressBar
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
@@ -26,12 +24,14 @@ import io.github.ivoryprd.shoten.Languages
 import io.github.ivoryprd.shoten.R
 import io.github.ivoryprd.shoten.ShotenApp
 import io.github.ivoryprd.shoten.assist.ShotenAssistService
+import io.github.ivoryprd.shoten.dict.ImportService
 import io.github.ivoryprd.shoten.dict.ImportState
 import io.github.ivoryprd.shoten.lookup.Language
 import io.github.ivoryprd.shoten.lookup.LookupResult
 import io.github.ivoryprd.shoten.ocr.OcrModels
 import io.github.ivoryprd.shoten.ocr.OcrScript
 import io.github.ivoryprd.shoten.render.ResultsView
+import io.github.ivoryprd.shoten.reverse.English
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 
@@ -42,17 +42,25 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
 
     private lateinit var searchInput: EditText
+    private lateinit var reverseButton: View
     private lateinit var languageChip: TextView
     private lateinit var resultsView: ResultsView
     private lateinit var lookups: LookupController
-    private lateinit var importStatus: TextView
-    private lateinit var importProgress: ProgressBar
 
-    private val importListener: (ImportState.Status) -> Unit = { updateImportStatus(it) }
+    /** The dictionaries to start with, and whatever else is being downloaded or prepared. */
+    private lateinit var downloadRows: Map<KnownDictionary, ListRow>
+    private lateinit var jobRow: ListRow
+
+    private val importListener: (ImportState.Status) -> Unit = {
+        updateDictionaryCard()
+        // (Cancelling the preparations switches it off.)
+        updateReverseLookup()
+    }
     private val dictionaryListener: () -> Unit = {
         updateLanguageChip()
         updateDictionaryCard()
         updateOcrCard()
+        ImportService.prepareReverseLookup(this)
     }
     private var pendingSearch: Runnable? = null
     private var ocrDownloading = false
@@ -80,10 +88,19 @@ class MainActivity : Activity() {
         }
         lookups = LookupController(this, scope, resultsView, object : LookupController.Listener {
             override fun onResult(result: LookupResult, nested: Boolean) = updateBackHandling()
+            override fun onReverseLookup() {
+                updateReverseLookup()
+                search(immediate = true)
+            }
         })
-        resultsView.showMessage(getString(R.string.search_empty))
 
         searchInput = findViewById(R.id.search_input)
+        reverseButton = findViewById(R.id.search_reverse)
+        reverseButton.setOnClickListener {
+            app.prefs.reverseLookup = !app.prefs.reverseLookup
+            updateReverseLookup()
+            search(immediate = true)
+        }
         languageChip = findViewById(R.id.search_language)
         languageChip.setMenuArrow()
         updateLanguageChip()
@@ -118,11 +135,17 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.manage_dictionaries).setOnClickListener { startActivity(Intent(this, DictionariesActivity::class.java)) }
         findViewById<View>(R.id.settings_button).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
         findViewById<View>(R.id.setup_button).setOnClickListener { openAssistantSettings() }
-        findViewById<View>(R.id.get_jitendex).setOnClickListener { startDownload { KnownDictionaries.downloadJitendex(this) } }
-        findViewById<View>(R.id.get_cedict).setOnClickListener { startDownload { KnownDictionaries.downloadCedict(this) } }
-        findViewById<View>(R.id.get_krdict).setOnClickListener { startDownload { KnownDictionaries.downloadKrdict(this) } }
-        importStatus = findViewById(R.id.import_status)
-        importProgress = findViewById(R.id.import_progress)
+        downloadRows = listOf(KnownDictionary.JITENDEX, KnownDictionary.CEDICT, KnownDictionary.KRDICT).associateWith { known ->
+            ListRow(this, known.title).apply {
+                setAction(R.drawable.ic_download, getString(R.string.action_download)) {
+                    askToNotify()
+                    known.download(this@MainActivity)
+                }
+            }
+        }
+        jobRow = ListRow(this)
+        val rows = findViewById<LinearLayout>(R.id.dictionary_rows)
+        (downloadRows.values + jobRow).forEach { rows.addView(it) }
 
         handleIntent(intent)
     }
@@ -147,6 +170,7 @@ class MainActivity : Activity() {
         app.updates.check(maxAge = 7 * 24 * 60 * 60 * 1000L)
         updateSetupCard()
         updateLanguageChip()
+        updateReverseLookup()
         updateDictionaryCard()
         updateOcrCard()
     }
@@ -200,18 +224,41 @@ class MainActivity : Activity() {
         val text = searchInput.text.toString().trim()
         if (text.isEmpty()) {
             lookups.cancel()
-            resultsView.showMessage(getString(R.string.search_empty))
+            showEmpty()
             return
         }
         val run = Runnable {
-            lookups.lookup(text, language)
+            if (app.prefs.reverseLookup && English.isMeaning(text)) lookups.lookupMeaning(text, language) else lookups.lookup(text, language)
             updateBackHandling()
         }
         pendingSearch = run
         if (immediate) run.run() else handler.postDelayed(run, 180)
     }
 
-    private fun updateLanguageChip() = languageChip.setText(language.ownName)
+    /** Tells what can be typed. */
+    private fun showEmpty() = resultsView.showMessage(
+        if (app.prefs.reverseLookup) getString(R.string.search_empty_reverse, getString(language.englishName)) else getString(R.string.search_empty),
+    )
+
+    private fun updateLanguageChip() {
+        languageChip.setText(language.ownName)
+        if (searchInput.text.isBlank()) showEmpty()
+    }
+
+    /** Whether the last look at it found reverse lookup on; null at first. */
+    private var reverseLookup: Boolean? = null
+
+    /** Shows whether reverse lookup is on, and gets the dictionaries ready for it. */
+    private fun updateReverseLookup() {
+        val on = app.prefs.reverseLookup
+        if (on == reverseLookup) return
+        reverseLookup = on
+        reverseButton.isSelected = on
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) reverseButton.stateDescription = getString(if (on) R.string.state_on else R.string.state_off)
+        searchInput.setHint(if (on) R.string.search_hint_reverse else R.string.search_hint)
+        if (searchInput.text.isBlank()) showEmpty()
+        ImportService.prepareReverseLookup(this)
+    }
 
     private fun updateSetupCard() {
         val active = ShotenAssistService.isActive(this)
@@ -219,31 +266,31 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.setup_button).visibility = View.VISIBLE
     }
 
+    /** Offers the dictionaries to start with, or tells which there are and what is being done about them. */
     private fun updateDictionaryCard() {
         val installed = app.dictionaries.installed
-        findViewById<TextView>(R.id.dictionary_status).text = if (installed.isEmpty()) {
-            getString(R.string.setup_dictionaries_none)
-        } else {
-            resources.getQuantityString(R.plurals.setup_dictionaries_count, installed.size, installed.size) + "\n" +
-                installed.joinToString("\n") { "• " + it.title } +
-                if (app.updates.available.isNotEmpty()) "\n\n" + getString(R.string.setup_updates_available) else ""
+        val status = app.imports.status
+        val updates = app.updates.available.any { !status.isPending(it.dictionary.id) }
+        findViewById<TextView>(R.id.dictionary_status).showText(
+            if (installed.isEmpty()) {
+                getString(R.string.setup_dictionaries_none)
+            } else {
+                installed.joinToString { it.name } + if (updates) "\n" + getString(R.string.setup_updates_available) else ""
+            },
+        )
+        for ((known, row) in downloadRows) {
+            row.visibility = if (installed.isEmpty()) View.VISIBLE else View.GONE
+            row.show(getString(known.summary), known.url, status)
         }
-        for ((button, language) in listOf(R.id.get_jitendex to Language.JAPANESE, R.id.get_cedict to Language.CHINESE, R.id.get_krdict to Language.KOREAN)) {
-            findViewById<View>(button).visibility = if (installed.any { it.language == language && it.terms > 0 }) View.GONE else View.VISIBLE
+        // Whatever else is under way or failed.
+        val shown = if (installed.isEmpty()) downloadRows.keys.map { it.url } else emptyList()
+        val job = (status.job.takeIf { status.running } ?: status.failures.keys.lastOrNull())?.takeIf { it !in shown }
+        jobRow.visibility = if (job == null) View.GONE else View.VISIBLE
+        if (job != null) {
+            jobRow.name = nameOf(job)
+            jobRow.show("", job, status) { app.imports.update { it.copy(failures = it.failures - job) } }
         }
-    }
-
-    private fun updateImportStatus(status: ImportState.Status) {
-        val message = when {
-            status.running -> status.label + if (status.queued > 1) " · " + resources.getQuantityString(R.plurals.import_queued, status.queued - 1, status.queued - 1) else ""
-            status.lastMessage != null -> status.lastMessage
-            else -> null
-        }
-        importStatus.visibility = if (message == null) View.GONE else View.VISIBLE
-        importStatus.text = message
-        importProgress.visibility = if (status.running) View.VISIBLE else View.GONE
-        importProgress.isIndeterminate = status.fraction < 0
-        if (status.fraction >= 0) importProgress.progress = (status.fraction * 1000).toInt()
+        findViewById<Button>(R.id.manage_dictionaries).setText(if (installed.isEmpty()) R.string.action_more_dictionaries else R.string.action_manage_dictionaries)
     }
 
     private fun updateOcrCard() {
@@ -317,16 +364,6 @@ class MainActivity : Activity() {
             }
         }
         next()
-    }
-
-    /** Asks for the notification permission (for download progress) and then starts [download]. */
-    private fun startDownload(download: () -> Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        }
-        download()
     }
 
     companion object {

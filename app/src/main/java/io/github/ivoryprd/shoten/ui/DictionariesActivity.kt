@@ -1,30 +1,34 @@
 package io.github.ivoryprd.shoten.ui
 
-import android.Manifest
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Typeface
-import android.os.Build
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.method.LinkMovementMethod
 import android.text.util.Linkify
-import android.util.TypedValue
+import android.transition.ChangeBounds
+import android.transition.Fade
+import android.transition.TransitionManager
+import android.transition.TransitionSet
+import android.transition.TransitionValues
+import android.transition.Visibility
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.AccelerateInterpolator
-import android.view.ViewTreeObserver
 import android.widget.Button
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
-import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 import io.github.ivoryprd.shoten.R
 import io.github.ivoryprd.shoten.ShotenApp
 import io.github.ivoryprd.shoten.dict.DictionaryUpdates
@@ -32,125 +36,102 @@ import io.github.ivoryprd.shoten.dict.ImportService
 import io.github.ivoryprd.shoten.dict.ImportState
 import io.github.ivoryprd.shoten.dict.InstalledDictionary
 import io.github.ivoryprd.shoten.lookup.Language
+import io.github.ivoryprd.shoten.render.ResultsView
 import java.text.NumberFormat
 
-/** Lists installed dictionaries and offers downloads and imports. */
+/** Lists the installed dictionaries and those that can be downloaded, and imports others. */
 class DictionariesActivity : Activity() {
     private val app by lazy { ShotenApp.get(this) }
-    private lateinit var list: LinearLayout
-    private lateinit var jitendexCard: View
-    private lateinit var cedictCard: View
-    private lateinit var krdictCard: View
-    private lateinit var kanjidicCard: View
-    private lateinit var progressCard: LinearLayout
-    private lateinit var updatesCard: LinearLayout
-    private lateinit var updatesText: TextView
-    private lateinit var checkButton: Button
-    private lateinit var updateAllButton: Button
-    private val updatesListener: () -> Unit = {
-        updateUpdatesCard()
-        rebuildList()
-    }
-    private lateinit var progressText: TextView
-    private lateinit var progressBar: ProgressBar
-    private lateinit var cancelButton: Button
-    private val density by lazy { resources.displayMetrics.density }
+    private val ui by lazy { ResultsView.Ui(this) }
 
-    private val importListener: (ImportState.Status) -> Unit = { updateProgress(it) }
-    private val dictionaryListener: () -> Unit = { rebuildList() }
+    private lateinit var content: LinearLayout
+    private lateinit var installedSection: View
+    private lateinit var installedCard: LinearLayout
+    private lateinit var updatesButton: Button
+    private lateinit var downloadSection: View
+    private lateinit var downloadCard: LinearLayout
+    private lateinit var fileRow: ListRow
+
+    /** Tells how the dictionaries are being prepared for reverse lookup. */
+    private lateinit var reverseRow: ListRow
+
+    /** The rows of the installed dictionaries, by their ids, and of those to download. */
+    private val installedRows = LinkedHashMap<String, InstalledRow>()
+    private val downloadRows = LinkedHashMap<KnownDictionary, ListRow>()
+
+    /** What is in the lists, and how high it is. When that changes, it does so animated. */
+    private var layout: Any? = null
+
+    /** Whether the user asked for updates and is to be told if that fails. */
+    private var checkingForUser = false
+
+    private val listener: () -> Unit = { update() }
+    private val importListener: (ImportState.Status) -> Unit = { update() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val scroll = ScrollView(this).apply { clipToPadding = false }
-        val content = LinearLayout(this).apply {
+        content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(8), dp(16), dp(24))
+            setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(24))
         }
         scroll.addView(content)
         setContentView(scroll)
         scroll.applySystemBarPadding()
 
-        content.addView(header(getString(R.string.dictionaries_title)))
-
-        updatesCard = card()
-        updatesText = body("")
-        updatesCard.addView(updatesText)
-        val updateButtons = LinearLayout(this).apply { gravity = Gravity.END }
-        checkButton = textButton(getString(R.string.action_check_updates)) { app.updates.check() }
-        updateAllButton = textButton(getString(R.string.action_update_all)) {
-            withNotificationPermission { app.updates.available.forEach { KnownDictionaries.applyUpdate(this, it) } }
-        }
-        updateButtons.addView(checkButton)
-        updateButtons.addView(updateAllButton)
-        updatesCard.addView(updateButtons)
-        content.addView(updatesCard)
-
-        jitendexCard = actionCard(getString(R.string.get_jitendex), getString(R.string.get_jitendex_summary)) {
-            withNotificationPermission { KnownDictionaries.downloadJitendex(this) }
-        }
-        content.addView(jitendexCard)
-        cedictCard = actionCard(getString(R.string.get_cedict), getString(R.string.get_cedict_summary)) {
-            withNotificationPermission { KnownDictionaries.downloadCedict(this) }
-        }
-        content.addView(cedictCard)
-        krdictCard = actionCard(getString(R.string.get_krdict), getString(R.string.get_krdict_summary)) {
-            withNotificationPermission { KnownDictionaries.downloadKrdict(this) }
-        }
-        content.addView(krdictCard)
-        kanjidicCard = actionCard(getString(R.string.get_kanjidic), getString(R.string.get_kanjidic_summary)) {
-            withNotificationPermission { KnownDictionaries.downloadKanjidic(this) }
-        }
-        content.addView(kanjidicCard)
-        val importCard = actionCard(getString(R.string.import_file), getString(R.string.import_file_summary)) { pickFile() }
-        importCard.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply {
-            text = getString(R.string.more_dictionaries)
-            isAllCaps = false
-            setTextColor(getColor(R.color.accent))
-            setOnClickListener { openUrl(KnownDictionaries.MORE_DICTIONARIES_URL) }
+        content.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = ui.dp(56)
+            addView(ui.iconButton(R.drawable.ic_back, getString(R.string.action_back)) { finish() })
+            addView(ui.text(getString(R.string.dictionaries_title), 22f, ui.text).apply {
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(ui.dp(8), 0, 0, 0)
+            })
         })
-        content.addView(importCard)
 
-        progressCard = card().apply { visibility = View.GONE }
-        progressText = body("")
-        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000 }
-        cancelButton = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
-            text = getString(R.string.action_cancel_import)
+        updatesButton = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
             isAllCaps = false
-            setTextColor(getColor(R.color.accent))
-            setOnClickListener { ImportService.cancel(this@DictionariesActivity) }
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(ui.dp(8), 0, ui.dp(8), 0)
         }
-        progressCard.addView(progressText)
-        progressCard.addView(progressBar)
-        progressCard.addView(cancelButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { gravity = Gravity.END })
-        content.addView(progressCard)
+        installedSection = section(R.string.dictionaries_installed, updatesButton)
+        content.addView(installedSection)
+        installedCard = card()
+        content.addView(installedCard)
+        reverseRow = ListRow(this, getString(R.string.reverse_lookup))
 
-        content.addView(TextView(this).apply {
-            text = getString(R.string.dictionaries_installed)
-            setTextColor(getColor(R.color.text_secondary))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(4), dp(20), 0, dp(8))
+        downloadSection = section(R.string.dictionaries_download)
+        content.addView(downloadSection)
+        downloadCard = card()
+        content.addView(downloadCard)
+
+        val others = card()
+        fileRow = ListRow(this, getString(R.string.import_file)).apply { setAction(R.drawable.ic_folder, getString(R.string.import_file)) { pickFile() } }
+        others.addView(fileRow)
+        others.addView(ListRow(this, getString(R.string.more_dictionaries)).apply {
+            show(getString(R.string.more_dictionaries_summary), "", ImportState.Status())
+            setAction(R.drawable.ic_open, getString(R.string.action_open)) { openUrl(KnownDictionary.OTHERS_URL) }
         })
-        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        content.addView(list)
+        content.addView(others, (others.layoutParams as LinearLayout.LayoutParams).apply { topMargin = ui.dp(16) })
     }
 
     override fun onStart() {
         super.onStart()
         app.imports.addListener(importListener)
-        app.dictionaries.addListener(dictionaryListener)
-        app.updates.addListener(updatesListener)
+        app.dictionaries.addListener(listener)
+        app.updates.addListener(listener)
         // Jitendex is updated about monthly, CC-CEDICT daily: once a day is often enough.
         app.updates.check(maxAge = 24 * 60 * 60 * 1000L)
-        updateUpdatesCard()
-        rebuildList()
+        ImportService.prepareReverseLookup(this)
+        update()
     }
 
     override fun onStop() {
         app.imports.removeListener(importListener)
-        app.dictionaries.removeListener(dictionaryListener)
-        app.updates.removeListener(updatesListener)
+        app.dictionaries.removeListener(listener)
+        app.updates.removeListener(listener)
         super.onStop()
     }
 
@@ -161,7 +142,8 @@ class DictionariesActivity : Activity() {
         if (requestCode != REQUEST_FILE || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-        withNotificationPermission { ImportService.import(this, uri) }
+        askToNotify()
+        ImportService.import(this, uri)
     }
 
     private fun pickFile() {
@@ -177,224 +159,174 @@ class DictionariesActivity : Activity() {
             @Suppress("DEPRECATION")
             startActivityForResult(intent, REQUEST_FILE)
         } catch (e: android.content.ActivityNotFoundException) {
-            progressCard.visibility = View.VISIBLE
-            progressText.text = e.message
+            Toast.makeText(this, e.message, Toast.LENGTH_LONG).show()
         }
     }
 
-    private fun withNotificationPermission(action: () -> Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        }
-        action()
-    }
+    // --- What is shown ------------------------------------------------------------------------
 
-    private fun updateProgress(status: ImportState.Status) {
-        val message = when {
-            status.running -> status.label + if (status.queued > 1) " · " + resources.getQuantityString(R.plurals.import_queued, status.queued - 1, status.queued - 1) else ""
-            else -> status.lastMessage
-        }
-        progressCard.visibility = if (message == null) View.GONE else View.VISIBLE
-        progressText.text = message
-        progressBar.visibility = if (status.running) View.VISIBLE else View.GONE
-        progressBar.isIndeterminate = status.fraction < 0
-        if (status.fraction >= 0) progressBar.progress = (status.fraction * 1000).toInt()
-        cancelButton.visibility = if (status.running) View.VISIBLE else View.GONE
-    }
-
-    private fun updateUpdatesCard() {
-        val updates = app.updates
-        updatesCard.visibility = if (updates.hasUpdatable) View.VISIBLE else View.GONE
-        val available = updates.available
-        updatesText.text = when {
-            updates.checking -> getString(R.string.updates_checking)
-            available.isNotEmpty() -> resources.getQuantityString(R.plurals.updates_available, available.size, available.size) + "\n" +
-                available.joinToString("\n") { "• " + it.dictionary.title + " → " + it.revision }
-            updates.lastCheck == 0L -> getString(R.string.updates_unchecked)
-            updates.lastCheckFailed -> getString(R.string.updates_failed)
-            else -> getString(R.string.updates_none)
-        }
-        checkButton.isEnabled = !updates.checking
-        updateAllButton.visibility = if (available.isNotEmpty() && !updates.checking) View.VISIBLE else View.GONE
-    }
-
-    private fun textButton(label: String, onClick: () -> Unit) = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
-        text = label
-        isAllCaps = false
-        setTextColor(getColor(R.color.accent))
-        setOnClickListener { onClick() }
-    }
-
-    private fun rebuildList() {
+    /** Shows how things are now. Rows glide to where they belong; new ones fade in, and others slide away. */
+    private fun update() {
         val installed = app.dictionaries.installed
-        jitendexCard.visibility = if (installed.any { it.title.startsWith("Jitendex") }) View.GONE else View.VISIBLE
-        cedictCard.visibility = if (installed.any { it.title == "CC-CEDICT" }) View.GONE else View.VISIBLE
-        krdictCard.visibility = if (installed.any { it.title.startsWith("KRDICT") }) View.GONE else View.VISIBLE
-        // Not hanja dictionaries, which have kanji too.
-        kanjidicCard.visibility = if (installed.any { it.kanji > 0 && it.language != Language.KOREAN }) View.GONE else View.VISIBLE
-        // What the rows show, but whether each dictionary is on: switching one on or off only dims
-        // or brightens its row (rebuilding it would cut the switch's own animation short).
-        val keys = installed.map { d -> d.copy(enabled = true) to app.updates.available.firstOrNull { it.dictionary.id == d.id }?.revision }
-        if (keys == rowKeys && list.childCount == installed.size) {
-            installed.forEachIndexed { i, d -> list.getChildAt(i).animate().alpha(rowAlpha(d)).setDuration(200).start() }
-            return
+        val missing = KnownDictionary.entries.filter { !it.isIn(installed) }
+        val status = app.imports.status
+        val updates = app.updates.available.associateBy { it.dictionary.id }.filterKeys { !status.isPending(it) }
+        val reverse = status.isPending(ImportService.INDEX) || ImportService.INDEX in status.failures
+
+        val newLayout = listOf(installed.map { it.id }, updates.keys, missing, reverse)
+        if (newLayout != layout) {
+            if (content.isLaidOut) TransitionManager.beginDelayedTransition(content, glide())
+            layout = newLayout
         }
-        rowKeys = keys
-        // Where each row was, so that rows can glide from there to where they are now.
-        val before = HashMap<String, Pair<Int, Float>>()
-        for (i in 0 until list.childCount) {
-            val v = list.getChildAt(i)
-            (v.tag as? String)?.let { before[it] = (v.top + v.translationY.toInt()) to v.alpha }
+
+        // A dictionary that was updated has another id, but it is still the same row.
+        val ids = installed.map { it.id }
+        val gone = installedRows.keys - ids.toSet()
+        for ((old, new) in installedRows.keys.toList().zip(ids)) {
+            if (old in gone && new !in installedRows) installedRows[new] = installedRows.remove(old)!!
         }
-        val animate = listBuilt
-        listBuilt = true
-        val ids = installed.mapTo(HashSet()) { it.id }
-        val removed = (0 until list.childCount).map { list.getChildAt(it) }.filter { it.tag is String && it.tag !in ids }
-        list.removeAllViews()
-        // Rows of deleted dictionaries slide away where they were, while the rows below close up.
-        if (animate) {
-            for (v in removed) {
-                v.animate().cancel()
-                list.overlay.add(v)
-                v.animate().alpha(0f).translationX(v.width * 0.3f).setDuration(220).setInterpolator(AccelerateInterpolator())
-                    .withEndAction { list.overlay.remove(v) }.start()
+        installedRows.keys.retainAll(ids.toSet())
+        installed.forEachIndexed { i, d -> installedRows.getOrPut(d.id) { InstalledRow(d) }.show(d, i, installed.size, updates[d.id], status) }
+        // (In the order they are listed in, for the next time.)
+        val rows = ids.associateWith { installedRows.getValue(it) }
+        installedRows.clear()
+        installedRows.putAll(rows)
+        installedCard.setRows(rows.values.map { it.view } + listOfNotNull(reverseRow.takeIf { reverse }))
+        reverseRow.show("", ImportService.INDEX, status) { app.imports.update { it.copy(failures = it.failures - ImportService.INDEX) } }
+        installedSection.visibility = if (installedCard.childCount == 0) View.GONE else View.VISIBLE
+        installedCard.visibility = installedSection.visibility
+
+        downloadCard.setRows(missing.map { known ->
+            val row = downloadRows.getOrPut(known) {
+                ListRow(this, known.title).apply {
+                    setAction(R.drawable.ic_download, getString(R.string.action_download)) {
+                        askToNotify()
+                        known.download(context)
+                    }
+                }
+            }
+            row.show(getString(known.summary), known.url, status)
+            row
+        })
+        downloadSection.visibility = if (missing.isEmpty()) View.GONE else View.VISIBLE
+        downloadCard.visibility = downloadSection.visibility
+
+        fileRow.show(getString(R.string.import_file_summary), ImportService.FILE, status)
+        showUpdates(updates.values.toList(), app.updates.available.any { status.isPending(it.dictionary.id) })
+    }
+
+    /** Shows the button for all updates: those [available], unless there are none left because it [isUpdating]. */
+    private fun showUpdates(available: List<DictionaryUpdates.Update>, isUpdating: Boolean) {
+        val updates = app.updates
+        val busy = updates.checking || isUpdating && available.isEmpty()
+        val current = updates.lastCheck != 0L && !updates.lastCheckFailed && available.isEmpty()
+        updatesButton.showText(
+            getString(
+                when {
+                    updates.checking -> R.string.updates_checking
+                    busy -> R.string.updates_running
+                    available.size > 1 -> R.string.action_update_all
+                    current -> R.string.updates_none
+                    else -> R.string.action_check_updates
+                },
+            ),
+        )
+        updatesButton.setTextColor(if (busy || current) ui.muted else ui.accent)
+        updatesButton.isEnabled = !busy
+        updatesButton.visibility = if (updates.hasUpdatable) View.VISIBLE else View.GONE
+        updatesButton.setOnClickListener {
+            if (available.size > 1) {
+                askToNotify()
+                available.forEach { it.install(this) }
+            } else {
+                checkingForUser = true
+                updates.check()
             }
         }
-        if (installed.isEmpty()) {
-            list.addView(body(getString(R.string.dictionaries_empty)).apply { setPadding(dp(4), 0, 0, 0) })
-            return
+        if (checkingForUser && !updates.checking) {
+            checkingForUser = false
+            if (updates.lastCheckFailed) Toast.makeText(this, R.string.updates_failed, Toast.LENGTH_LONG).show()
         }
-        installed.forEachIndexed { index, d ->
-            list.addView(row(d, index, installed.size).apply {
-                tag = d.id
-                alpha = rowAlpha(d)
+    }
+
+    /** The row of an installed dictionary: with a switch and a menu, and a button for its update if there is one. */
+    private inner class InstalledRow(private var dictionary: InstalledDictionary) {
+        val view = ListRow(this@DictionariesActivity)
+        private var index = 0
+        private var count = 0
+        private var update: DictionaryUpdates.Update? = null
+
+        @Suppress("DEPRECATION")
+        private val toggle = Switch(this@DictionariesActivity).apply {
+            isChecked = dictionary.enabled
+            setOnCheckedChangeListener { _, checked -> if (checked != dictionary.enabled) app.dictionaries.setEnabled(dictionary.id, checked) }
+        }
+        private val more = ui.iconButton(R.drawable.ic_more, getString(R.string.action_more)) { showMenu() }
+        private val updateButton = ui.text(getString(R.string.action_update), 13f, ui.chipText).apply {
+            setBackgroundResource(R.drawable.bg_chip_button)
+            setPadding(ui.dp(12), ui.dp(5), ui.dp(12), ui.dp(5))
+            typeface = Typeface.DEFAULT_BOLD
+            setOnClickListener {
+                askToNotify()
+                update?.install(context)
+            }
+        }
+
+        init {
+            view.setOnClickListener { showInfo(dictionary) }
+            view.end.addView(toggle)
+            view.end.addView(more)
+            view.texts.addView(updateButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(6)
+                bottomMargin = ui.dp(4)
             })
         }
-        if (!animate) return
-        list.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
-            override fun onPreDraw(): Boolean {
-                list.viewTreeObserver.removeOnPreDrawListener(this)
-                animateRows(before)
-                return true
-            }
-        })
-    }
 
-    private var rowKeys: List<Pair<InstalledDictionary, String?>>? = null
-    private var listBuilt = false
-    /** The dictionary just moved up or down, which is lifted while it moves. */
-    private var movedId: String? = null
+        fun show(d: InstalledDictionary, index: Int, count: Int, update: DictionaryUpdates.Update?, status: ImportState.Status) {
+            dictionary = d
+            this.index = index
+            this.count = count
+            this.update = update
+            view.name = d.name
+            val number = NumberFormat.getIntegerInstance()
+            val language = getString(d.language.englishName)
+            view.show(
+                when {
+                    d.terms > 0 -> getString(R.string.dictionary_details, language, number.format(d.terms))
+                    d.kanji > 0 -> getString(R.string.dictionary_details_kanji, language, number.format(d.kanji))
+                    else -> getString(R.string.dictionary_details_meta, language, number.format(d.termMeta))
+                },
+                d.id, status,
+            )
+            view.isDimmed = !d.enabled
+            toggle.contentDescription = d.name
+            if (toggle.isChecked != d.enabled) toggle.isChecked = d.enabled
+            updateButton.visibility = if (update == null) View.GONE else View.VISIBLE
+        }
 
-    private fun rowAlpha(d: InstalledDictionary) = if (d.enabled) 1f else 0.55f
+        private fun move(delta: Int) {
+            app.dictionaries.move(dictionary.id, delta)
+            view.lift(MOVE_TIME)
+        }
 
-    /** Moves the rows from where they were ([before]: their tops and alphas) to where they are; new ones fade in. */
-    private fun animateRows(before: Map<String, Pair<Int, Float>>) {
-        val interpolator = DecelerateInterpolator(1.5f)
-        var added = 0
-        for (i in 0 until list.childCount) {
-            val v = list.getChildAt(i)
-            val id = v.tag as? String ?: continue
-            val target = v.alpha
-            val old = before[id]
-            if (old == null) {
-                v.alpha = 0f
-                v.translationY = dp(16).toFloat()
-                v.animate().alpha(target).translationY(0f).setStartDelay(added++ * 40L).setDuration(300).setInterpolator(interpolator).start()
-                continue
-            }
-            v.translationY = (old.first - v.top).toFloat()
-            v.alpha = old.second
-            v.animate().alpha(target).translationY(0f).setDuration(300).setInterpolator(interpolator).start()
-            if (id == movedId) {
-                v.translationZ = dp(6).toFloat()
-                v.scaleX = 1.02f
-                v.scaleY = 1.02f
-                v.animate().translationZ(0f).scaleX(1f).scaleY(1f).setDuration(300).setInterpolator(interpolator).start()
-            }
-        }
-        movedId = null
-    }
-
-    private fun row(d: InstalledDictionary, index: Int, count: Int): View {
-        val card = card()
-        val top = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        texts.addView(TextView(this).apply {
-            text = d.title
-            setTextColor(getColor(R.color.text_primary))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            typeface = Typeface.DEFAULT_BOLD
-        })
-        val number = NumberFormat.getIntegerInstance()
-        val details = when {
-            d.terms > 0 -> getString(R.string.dictionary_details, getString(d.language.englishName), d.revision, number.format(d.terms))
-            d.kanji > 0 -> getString(R.string.dictionary_details_kanji, getString(d.language.englishName), d.revision, number.format(d.kanji))
-            else -> getString(R.string.dictionary_details_meta, getString(d.language.englishName), d.revision, number.format(d.termMeta))
-        }
-        texts.addView(body(details))
-        val update = app.updates.available.firstOrNull { it.dictionary.id == d.id }
-        if (update != null) {
-            texts.addView(body(getString(R.string.dictionary_update_available, update.revision)).apply { setTextColor(getColor(R.color.accent)) })
-        }
-        top.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        @Suppress("DEPRECATION")
-        val toggle = Switch(this).apply {
-            isChecked = d.enabled
-            contentDescription = d.title
-            setOnCheckedChangeListener { _, checked -> app.dictionaries.setEnabled(d.id, checked) }
-        }
-        top.addView(toggle)
-        card.addView(top)
-
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-        }
-        if (update != null) {
-            actions.addView(textButton(getString(R.string.action_update)) { withNotificationPermission { KnownDictionaries.applyUpdate(this, update) } })
-        }
-        actions.addView(iconButton(R.drawable.ic_expand_less, R.string.action_move_up, index > 0) { movedId = d.id; app.dictionaries.move(d.id, -1) })
-        actions.addView(iconButton(R.drawable.ic_expand_more, R.string.action_move_down, index < count - 1) { movedId = d.id; app.dictionaries.move(d.id, 1) })
-        lateinit var more: ImageView
-        more = iconButton(R.drawable.ic_more, R.string.action_more, true) { showMenu(d, more) }
-        actions.addView(more)
-        card.addView(actions)
-        return card
-    }
-
-    private fun showMenu(d: InstalledDictionary, anchor: View) {
-        val menu = PopupMenu(this, anchor)
-        menu.menu.add(0, MENU_INFO, 0, R.string.action_info)
-        if (app.updates.canUpdate(d)) menu.menu.add(0, MENU_UPDATE, 1, R.string.action_check_update)
-        val languages = menu.menu.addSubMenu(0, MENU_LANGUAGE, 2, getString(R.string.action_language, getString(d.language.englishName)))
-        languages.add(0, MENU_LANG_JA, 0, R.string.language_japanese)
-        languages.add(0, MENU_LANG_ZH, 1, R.string.language_chinese)
-        languages.add(0, MENU_LANG_KO, 2, R.string.language_korean)
-        languages.add(0, MENU_LANG_OTHER, 3, R.string.language_other)
-        menu.menu.add(0, MENU_DELETE, 3, R.string.action_delete)
-        menu.setOnMenuItemClickListener { item ->
-            when (item.itemId) {
-                MENU_INFO -> showInfo(d)
-                MENU_UPDATE -> if (DictionaryUpdates.updatesByIndex(d)) {
-                    withNotificationPermission { ImportService.update(this, d.id) }
-                } else {
-                    app.updates.check()
+        private fun showMenu() {
+            val d = dictionary
+            val menu = PopupMenu(this@DictionariesActivity, more)
+            fun add(title: Int, action: () -> Unit) = menu.menu.add(title).setOnMenuItemClickListener { action(); true }
+            add(R.string.action_info) { showInfo(d) }
+            if (index > 0) add(R.string.action_move_up) { move(-1) }
+            if (index < count - 1) add(R.string.action_move_down) { move(1) }
+            val languages = menu.menu.addSubMenu(getString(R.string.action_language, getString(d.language.englishName)))
+            for (language in listOf(Language.JAPANESE, Language.CHINESE, Language.KOREAN, Language.OTHER)) {
+                languages.add(1, 0, 0, language.englishName).setChecked(language == d.language).setOnMenuItemClickListener {
+                    app.dictionaries.setLanguage(d.id, language)
+                    true
                 }
-                MENU_LANG_JA -> app.dictionaries.setLanguage(d.id, Language.JAPANESE)
-                MENU_LANG_ZH -> app.dictionaries.setLanguage(d.id, Language.CHINESE)
-                MENU_LANG_KO -> app.dictionaries.setLanguage(d.id, Language.KOREAN)
-                MENU_LANG_OTHER -> app.dictionaries.setLanguage(d.id, Language.OTHER)
-                MENU_DELETE -> confirmDelete(d)
-                else -> return@setOnMenuItemClickListener false
             }
-            true
+            languages.setGroupCheckable(1, true, true)
+            add(R.string.action_delete) { confirmDelete(d) }
+            menu.show()
         }
-        menu.show()
     }
 
     private fun showInfo(d: InstalledDictionary) {
@@ -404,17 +336,14 @@ class DictionariesActivity : Activity() {
             d.attribution,
             d.url,
         ).joinToString("\n\n")
-        val message = TextView(this).apply {
-            this.text = text
-            setTextColor(getColor(R.color.text_primary))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setPadding(dp(24), dp(12), dp(24), dp(4))
+        val message = ui.text(text, 14f, ui.text).apply {
+            setPadding(ui.dp(24), ui.dp(12), ui.dp(24), ui.dp(4))
             setTextIsSelectable(true)
             Linkify.addLinks(this, Linkify.WEB_URLS)
             movementMethod = LinkMovementMethod.getInstance()
         }
         AlertDialog.Builder(this)
-            .setTitle(d.title)
+            .setTitle(d.name)
             .setView(ScrollView(this).apply { addView(message) })
             .setPositiveButton(android.R.string.ok, null)
             .show()
@@ -422,82 +351,81 @@ class DictionariesActivity : Activity() {
 
     private fun confirmDelete(d: InstalledDictionary) {
         AlertDialog.Builder(this)
-            .setMessage(getString(R.string.delete_confirm, d.title))
+            .setMessage(getString(R.string.delete_confirm, d.name))
             .setPositiveButton(R.string.action_delete) { _, _ -> app.dictionaries.delete(d.id) }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
-    // --- View helpers -----------------------------------------------------------------------
+    // --- Views --------------------------------------------------------------------------------
 
-    private fun dp(v: Int) = (v * density).toInt()
-
-    private fun header(title: String): View {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(56)
-        }
-        row.addView(iconButton(R.drawable.ic_back, R.string.action_back, true) { finish() })
-        row.addView(TextView(this).apply {
-            text = title
-            setTextColor(getColor(R.color.text_primary))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(8), 0, 0, 0)
-        })
-        return row
+    /** The heading of a card, with a [button] beside it. */
+    private fun section(title: Int, button: View? = null) = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = ui.dp(48)
+        setPadding(ui.dp(16), 0, ui.dp(8), 0)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(4) }
+        addView(ui.text(getString(title), 14f, ui.muted).apply { typeface = Typeface.DEFAULT_BOLD }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (button != null) addView(button)
     }
 
+    /** A card for rows, with lines between them. */
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setBackgroundResource(R.drawable.bg_card)
-        setPadding(dp(16), dp(14), dp(12), dp(10))
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(10)
+        clipToOutline = true
+        showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE
+        dividerPadding = ui.dp(16)
+        dividerDrawable = GradientDrawable().apply {
+            setColor(ui.divider)
+            setSize(0, 1)
+        }
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+
+    /** Makes the [rows] the only ones, in that order. */
+    private fun LinearLayout.setRows(rows: List<View>) {
+        if (childCount == rows.size && rows.indices.all { getChildAt(it) === rows[it] }) return
+        removeAllViews()
+        for (row in rows) {
+            // (It may still be on its way out.)
+            (row.parent as ViewGroup?)?.removeView(row)
+            addView(row)
         }
     }
 
-    private fun body(text: String) = TextView(this).apply {
-        this.text = text
-        setTextColor(getColor(R.color.text_secondary))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        setLineSpacing(dp(2).toFloat(), 1f)
+    private fun glide() = TransitionSet().apply {
+        addTransition(ChangeBounds())
+        addTransition(Fade(Fade.IN))
+        addTransition(SlideAway())
+        duration = MOVE_TIME
+        interpolator = DecelerateInterpolator(1.5f)
     }
 
-    private fun actionCard(title: String, summary: String, onClick: () -> Unit): LinearLayout {
-        val card = card()
-        card.addView(body(summary).apply { setPadding(0, 0, dp(4), dp(4)) })
-        card.addView(Button(this, null, 0, R.style.Shoten_Button).apply {
-            text = title
-            setOnClickListener { onClick() }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        return card
-    }
+    /** Lets what goes fade away to the side. */
+    private class SlideAway : Visibility() {
+        init {
+            mode = MODE_OUT
+        }
 
-    private fun iconButton(icon: Int, label: Int, enabled: Boolean, onClick: () -> Unit) = ImageView(this).apply {
-        setImageResource(icon)
-        contentDescription = getString(label)
-        isEnabled = enabled
-        alpha = if (enabled) 1f else 0.3f
-        setColorFilter(getColor(R.color.text_secondary))
-        setPadding(dp(12), dp(12), dp(12), dp(12))
-        val outValue = TypedValue()
-        theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, outValue, true)
-        setBackgroundResource(outValue.resourceId)
-        setOnClickListener { onClick() }
-        layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+        override fun onDisappear(sceneRoot: ViewGroup, view: View, startValues: TransitionValues, endValues: TransitionValues?): Animator =
+            ObjectAnimator.ofPropertyValuesHolder(
+                view,
+                PropertyValuesHolder.ofFloat(View.ALPHA, 1f, 0f),
+                PropertyValuesHolder.ofFloat(View.TRANSLATION_X, 0f, view.width * 0.3f),
+            ).apply {
+                // It may be shown again.
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        view.alpha = 1f
+                        view.translationX = 0f
+                    }
+                })
+            }
     }
 
     companion object {
         private const val REQUEST_FILE = 10
-        private const val MENU_INFO = 1
-        private const val MENU_UPDATE = 2
-        private const val MENU_LANGUAGE = 3
-        private const val MENU_DELETE = 4
-        private const val MENU_LANG_JA = 5
-        private const val MENU_LANG_ZH = 6
-        private const val MENU_LANG_OTHER = 7
-        private const val MENU_LANG_KO = 8
+        private const val MOVE_TIME = 300L
     }
 }

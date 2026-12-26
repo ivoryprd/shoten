@@ -2,15 +2,31 @@ package io.github.ivoryprd.shoten.ui
 
 import android.content.Intent
 import android.graphics.Bitmap
+import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.TextView
 import io.github.ivoryprd.shoten.R
+import io.github.ivoryprd.shoten.ShotenApp
+import io.github.ivoryprd.shoten.dict.ImportService
+import io.github.ivoryprd.shoten.dict.ImportState
+import io.github.ivoryprd.shoten.lookup.Language
 import io.github.ivoryprd.shoten.overlay.ScreenLookupView
 import io.github.ivoryprd.shoten.overlay.ScreenshotView
+import io.github.ivoryprd.shoten.reverse.WordFrequencies
+import io.github.ivoryprd.shoten.testing.idle
+import io.github.ivoryprd.shoten.testing.installSample
+import io.github.ivoryprd.shoten.testing.shownIn
+import io.github.ivoryprd.shoten.testing.visibleTexts
+import io.github.ivoryprd.shoten.testing.visibleViews
 import com.google.mlkit.common.sdkinternal.MlKitContext
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.robolectric.RuntimeEnvironment
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -18,13 +34,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowPopupMenu
-import android.os.Looper
 
 /** Launches every screen with the real application class to catch startup crashes. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class LaunchTest {
-    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+    @get:Rule
+    val tmp = TemporaryFolder()
 
     @Before
     fun initMlKit() {
@@ -59,6 +75,111 @@ class LaunchTest {
         input.setText("학교")
         assertEquals("한국어", chip.text.toString())
         idle()
+    }
+
+    private val app get() = RuntimeEnvironment.getApplication() as ShotenApp
+
+    /** Installs a dictionary of a few Japanese words, ready for reverse lookup. */
+    private fun installWords() {
+        val d = app.dictionaries.installSample(
+            tmp.root, "Words [2026-10-03]",
+            listOf("猫", "ねこ", "cat"), listOf("上手", "じょうず", "skillful; good at"), listOf("上手", "かみて", "upper part; stage left"), listOf("雄猫", "おねこ", "male cat; tomcat"),
+        )
+        app.dictionaries.indexMeanings(d, WordFrequencies { app.assets.open(it) }, { false }) {}
+    }
+
+    /** Waits until [seen] shows something [expected]: lookups run on a thread of their own. */
+    private fun waitFor(seen: View, expected: (List<String>) -> Boolean): List<String> {
+        repeat(500) {
+            idle(100)
+            shownIn(seen).let { if (expected(it)) return it }
+            Thread.sleep(10)
+        }
+        throw AssertionError("Shown: ${shownIn(seen)}")
+    }
+
+    @Test
+    fun reverseLookupFromTheSearchBox() {
+        installWords()
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val input = activity.findViewById<EditText>(R.id.search_input)
+        val toggle = activity.findViewById<View>(R.id.search_reverse)
+        val results = activity.findViewById<ViewGroup>(R.id.results_container)
+        assertFalse(toggle.isSelected)
+        assertEquals("Type a word", input.hint.toString())
+        // It is off until it is asked for, and offered where it may be what is wanted.
+        input.setText("cat")
+        waitFor(results) { it == listOf("No results for “cat”.", "Search by English meaning") }
+        visibleTexts(results).last().performClick()
+        assertEquals(listOf("猫", "cat", "雄猫", "male cat; tomcat"), waitFor(results) { "猫" in it })
+        assertTrue(app.prefs.reverseLookup)
+        assertTrue(toggle.isSelected)
+        assertEquals("Type English", input.hint.toString())
+        // Words in Japanese are still looked up as such.
+        input.setText("猫")
+        waitFor(results) { "Words" in it }
+        toggle.performClick()
+        assertFalse(app.prefs.reverseLookup)
+        assertFalse(toggle.isSelected)
+        // All of a short text is meant, not just its first word.
+        input.setText("a little dog")
+        waitFor(results) { "No results for “a little dog”." in it }
+        input.setText("dog")
+        waitFor(results) { "No results for “dog”." in it }
+        toggle.performClick()
+        assertEquals(listOf("No results for “dog”."), waitFor(results) { it.size == 1 })
+        input.setText("")
+        waitFor(results) { it.single().startsWith("Type English to find Japanese words") }
+    }
+
+    @Test
+    fun wordsFoundByMeaningOpenAndCloseAgain() {
+        installWords()
+        app.prefs.reverseLookup = true
+        val activity = Robolectric.buildActivity(MainActivity::class.java, Intent().putExtra(MainActivity.EXTRA_QUERY, "stage left")).setup().get()
+        val results = activity.findViewById<ViewGroup>(R.id.results_container)
+        val list = waitFor(results) { "上手" in it }
+        visibleViews(results).first { it.hasOnClickListeners() }.performClick()
+        // The word that was tapped comes first, not the other one written like it.
+        val entry = waitFor(results) { "Words" in it }
+        assertEquals(listOf("upper part; stage left", "skillful; good at"), entry.filter { ";" in it })
+        @Suppress("DEPRECATION")
+        activity.onBackPressed()
+        assertEquals(list, waitFor(results) { "Words" !in it && "上手" in it })
+    }
+
+    @Test
+    fun selectedEnglishIsLookedUpByItsMeaning() {
+        installWords()
+        app.prefs.reverseLookup = true
+        app.prefs.searchLanguage = Language.JAPANESE
+        val intent = Intent(Intent.ACTION_PROCESS_TEXT).putExtra(Intent.EXTRA_PROCESS_TEXT, "The cat is good")
+        val activity = Robolectric.buildActivity(TextLookupActivity::class.java, intent).setup().get()
+        waitFor(activity.window.decorView) { "猫" in it }
+    }
+
+    @Test
+    fun mainScreenShowsWhatIsBeingDone() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val card = activity.findViewById<View>(R.id.dictionary_rows)
+        fun names() = visibleViews(card).filterIsInstance<ListRow>().map { it.name.toString() }
+        idle()
+        assertEquals(listOf("Jitendex", "CC-CEDICT", "KRDICT"), names())
+        app.imports.update { it.copy(running = true, job = KnownDictionary.KANJIDIC.url, step = ImportState.Step.DOWNLOADING, fraction = 0.5f) }
+        idle()
+        assertEquals(listOf("Jitendex", "CC-CEDICT", "KRDICT", "KANJIDIC"), names())
+        assertTrue("Downloading… 50%" in shownIn(card))
+        app.imports.update { ImportState.Status() }
+        installWords()
+        idle()
+        assertTrue(names().isEmpty())
+        assertEquals("Words", activity.findViewById<TextView>(R.id.dictionary_status).text.toString())
+        app.imports.update { it.copy(failures = mapOf(ImportService.FILE to "It failed.")) }
+        idle()
+        assertEquals(listOf("Import a file", "It failed."), shownIn(card))
+        visibleViews(card).single { it.contentDescription == "Dismiss" }.performClick()
+        idle()
+        assertTrue(names().isEmpty())
     }
 
     @Test

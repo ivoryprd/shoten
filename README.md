@@ -9,7 +9,7 @@
   <a href="https://github.com/ivoryprd/shoten/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ivoryprd/shoten?label=download&color=1a62d6"></a>
   <a href="https://github.com/ivoryprd/shoten/actions/workflows/build.yml"><img alt="Build" src="https://img.shields.io/github/actions/workflow/status/ivoryprd/shoten/build.yml?label=build"></a>
   <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?logo=android&logoColor=white">
-  <img alt="APK size" src="https://img.shields.io/badge/APK-1.5%20MB-555">
+  <img alt="APK size" src="https://img.shields.io/badge/APK-1.8%20MB-555">
 </p>
 
 <p align="center">
@@ -36,6 +36,8 @@ sliding over a word shows its dictionary entry.
   resolved (학교에서는 → 학교, *에서 at, from › 은/는 topic*; 도와주셨어요 → 도와주다, *honorific › past ›
   polite*; 추워서 → 춥다). The **hanja** are shown over the word like furigana: tap one for its meanings
   and Korean name (배울 학).
+- **Reverse lookup**: turn on **⇄** in the search box, type English, and get the Japanese, Chinese or Korean
+  words that mean it, the closest and commonest first (*gave up* → 諦める, 放弃, 포기하다).
 - **Dictionaries**: one-tap download of [Jitendex](https://jitendex.org) (modern Japanese–English
   dictionary based on JMdict), [CC-CEDICT](https://cc-cedict.org) (Chinese–English, simplified and
   traditional headwords) and [KRDICT](https://krdict.korean.go.kr) (the Korean–English learners'
@@ -45,7 +47,7 @@ sliding over a word shows its dictionary entry.
   rendered natively.
 - **Also works without the assistant**: select text in any app and choose *Look up in Shoten*, share a
   screenshot or image to Shoten, or use the search box in the app.
-- **Lightweight**: no AndroidX, no WebView, no Compose. The standard APK is about 1.5 MB; lookups take a
+- **Lightweight**: no AndroidX, no WebView, no Compose. The standard APK is about 1.8 MB; lookups take a
   few milliseconds; OCR models are released from memory a few minutes after use.
 
 ## Installing
@@ -56,16 +58,16 @@ variants:
 
 | Variant | Size | OCR models |
 | --- | --- | --- |
-| `shoten-<version>.apk` (recommended) | ~1.5 MB | Downloaded by Google Play services on first use (needs Play services, as on every Pixel). |
+| `shoten-<version>.apk` (recommended) | ~1.8 MB | Downloaded by Google Play services on first use (needs Play services, as on every Pixel). |
 | `shoten-<version>-offline.apk` | ~46 MB | Bundled in the APK. Works on devices without Google Play services. |
 
 Newer releases install over older ones and keep your dictionaries. Only the latest release is kept.
 
 ## Setup
 
-1. Open Shoten and get the dictionaries for the languages you read: **Get Jitendex** (Japanese),
-   **Get CC-CEDICT** (Chinese), **Get KRDICT** (Korean). The download and import run in the background
-   (Jitendex takes a few minutes to install and uses about 110 MB).
+1. Open Shoten and download the dictionaries for the languages you read: **Jitendex** (Japanese),
+   **CC-CEDICT** (Chinese) or **KRDICT** (Korean). They are installed in the background (Jitendex takes a
+   few minutes and uses about 110 MB).
 2. Tap **Choose Shoten as digital assistant** and select Shoten under *Digital assistant app*
    (Settings › Apps › Default apps › Digital assistant app).
 3. In the same settings screen keep **Use text from screen** and **Use screenshot** turned on. Android
@@ -117,6 +119,24 @@ assistant API, which is what the gesture falls back to once Circle to Search is 
 
 Apps that block screenshots (banking apps, DRM-protected video) can't be read.
 
+### Reverse lookup
+
+The **⇄** button in the search box (or the switch in Settings) turns it on and off. While it is on, English
+is looked up by its meaning, in the language chosen beside the button:
+
+<p align="center">
+  <img src="docs/images/reverse.png" width="360" alt="Searching for give up: 諦める, 投げる, 思い切る and 譲る, each with the senses that match">
+</p>
+
+- Each word is listed with the senses that match. Tap it for its whole entry; back returns to the list.
+- Phrases are found as well as words (*washing machine*, *look forward to*), and so are other forms of
+  them (*went*, *children*, *colour*). The last word doesn't have to be finished.
+- Words of the language itself are still looked up as usual, and so is all text while the button is off.
+- It works for selected text and on the screen, too: in English text, tap a word to find its translations.
+
+The dictionaries are prepared for it when it is first turned on, which takes a moment and about 10 MB
+for Jitendex, CC-CEDICT and KRDICT together.
+
 ### Accuracy
 
 Measured on rendered Japanese, Chinese (simplified and traditional) and Korean test lines, read as the
@@ -133,14 +153,21 @@ Missed taps are mostly on characters ML Kit misreads, leaves out or adds.
 
 ## Dictionaries
 
-Dictionaries are managed under **Dictionaries**: enable/disable, reorder (higher dictionaries are shown
-first), set the language, show attribution, and delete. Jitendex (and other dictionaries that publish
-an update URL), CC-CEDICT and KRDICT are checked for updates once a day when the screen is opened (the main
-screen checks weekly and says when there are updates); **Update** or **Update all** installs them.
+The **Dictionaries** screen (the book at the top) lists the dictionaries you have and those to download. The
+switches turn them on and off; the **⋮** menu moves a dictionary up or down (higher ones are shown first),
+sets its language, shows its attribution or deletes it.
 
-**Get KANJIDIC** installs [KANJIDIC](https://www.edrdg.org/wiki/index.php/KANJIDIC_Project) (over
-10,000 kanji, from the [jmdict-yomitan](https://github.com/yomidevs/jmdict-yomitan) builds, which are
-updated with it). Japanese lookups then also show the kanji of the word found: meanings, on and kun
+<p align="center">
+  <img src="docs/images/dictionaries.png" width="360" alt="The Dictionaries screen: Jitendex and CC-CEDICT installed, KANJIDIC and KRDICT to download">
+</p>
+
+Jitendex (and other dictionaries that publish an update URL), CC-CEDICT and KRDICT are checked for updates
+once a day when the screen is opened (the main screen checks weekly and says when there are updates);
+**Update** or **Update all** installs them.
+
+**KANJIDIC** is the [kanji dictionary](https://www.edrdg.org/wiki/index.php/KANJIDIC_Project) of the EDRDG
+(over 10,000 kanji, from the [jmdict-yomitan](https://github.com/yomidevs/jmdict-yomitan) builds, which are
+updated with it). With it, Japanese lookups also show the kanji of the word found: meanings, on and kun
 readings (okurigana in gray), stroke count, school grade or jōyō/jinmeiyō, old JLPT level and frequency
 rank. Tap a kanji in a headword to open just that kanji; back returns to the word.
 
@@ -148,7 +175,7 @@ rank. Tap a kanji in a headword to open just that kanji; back returns to the wor
   <img src="docs/images/kanji.png" width="360" alt="The kanji 強 opened from the headword: meanings, readings, strokes, grade">
 </p>
 
-**Get KRDICT** installs the learners' dictionary of the National Institute of Korean Language as
+**KRDICT** is the learners' dictionary of the National Institute of Korean Language as
 [made into a Yomitan dictionary by Lyroxide](https://github.com/Lyroxide/yomitan-ko-dic): about 55,000
 entries with English definitions, levels (★), related words (tap to open) and example sentences, which
 are folded away until you tap them. The hanja of the word found are listed below it as kanji are, with
@@ -158,15 +185,23 @@ made from [libhangul](https://github.com/libhangul/libhangul) and
 
 More Yomitan dictionaries — frequency lists (JPDB, BCCWJ), pitch accents (Kanjium), other kanji
 dictionaries, other bilingual dictionaries — are listed at
-[MarvNC/yomitan-dictionaries](https://github.com/MarvNC/yomitan-dictionaries). Download the .zip and use
-**Import a dictionary file**. See [docs/yomitan.md](docs/yomitan.md) for what is supported and what is
-planned.
+[MarvNC/yomitan-dictionaries](https://github.com/MarvNC/yomitan-dictionaries) (**Find other dictionaries**).
+Download the .zip and use **Import a file**. See [docs/yomitan.md](docs/yomitan.md) for what is supported and
+what is planned.
 
 Each dictionary keeps its own license; Shoten shows the attribution included with it. Jitendex and
 CC-CEDICT are licensed under CC BY-SA 4.0, KANJIDIC under CC BY-SA 4.0 (EDRDG), KRDICT under CC BY-SA 2.0
 KR. The built-in table of hanja contains data of libhangul (BSD license, © 2005, 2006 Choe Hwanjin) and
 of the Unihan database (Unicode License v3); their notices are in
 [the file](app/src/main/assets/hanja.txt).
+
+Which words are common, by which the results of reverse lookup are sorted, is known from
+[wordfreq](https://github.com/rspeer/wordfreq) by Robyn Speer. Its data (CC BY-SA 4.0) comes from Wikipedia,
+[OpenSubtitles](http://www.opensubtitles.org/), the freely available
+[SUBTLEX](http://crr.ugent.be/programs-data/subtitle-frequencies) lists of Marc Brysbaert et al.,
+[Google Books Ngrams](http://books.google.com/ngrams), web pages and social media. The tables made from it for
+[Japanese](app/src/main/assets/frequency/ja.txt) and [Chinese](app/src/main/assets/frequency/zh.txt) are
+under the same license; for Korean, the levels of KRDICT are used.
 
 ## Privacy
 
@@ -210,12 +245,12 @@ It signs with the key in the repository secrets `SIGNING_KEYSTORE_BASE64`, `SIGN
 ./gradlew testStandardDebugUnitTest lintStandardDebug
 ```
 
-The unit tests cover the JSON parser, deinflection, the Korean parser, lookups, importers, glossary
-compression, CSS subset, OCR geometry, vertical text layout and character suggestions; Robolectric tests
-cover the SQLite storage, rendering and the correction panel. Tests against the real
-dictionaries run when `SHOTEN_TEST_DATA` points to a directory containing `jitendex-yomitan.zip`,
-`cedict.zip` and `krdict.zip` (they import all of Jitendex, check sentence lookups and render every tenth
-entry).
+The unit tests cover the JSON parser, deinflection, the Korean parser, lookups, reverse lookups, importers,
+glossary compression, CSS subset, OCR geometry, vertical text layout and character suggestions; Robolectric
+tests cover the SQLite storage, rendering, the dictionaries screen and the correction panel. Tests against
+the real dictionaries run when `SHOTEN_TEST_DATA` points to a directory containing `jitendex-yomitan.zip`,
+`cedict.zip` and `krdict.zip` (they import all of Jitendex, check sentence lookups and searches by meaning,
+and render every tenth entry).
 
 ## How it works
 
@@ -230,6 +265,9 @@ assist gesture ─► ShotenAssistService (VoiceInteractionService)
 
 - `lookup/` — scanning, Japanese deinflection rules, the Korean parser, furigana, hanja, pinyin. Pure
   Kotlin. The table of hanja (`app/src/main/assets/hanja.txt`) is generated by `tools/hanja_table.py`.
+- `reverse/` — reverse lookup: an index of the words in the English glosses, the forms of English words, and
+  how well a gloss matches what is searched for. Pure Kotlin. The tables of common words
+  (`app/src/main/assets/frequency/`) are generated by `tools/word_frequency.py`.
 - `dict/importer/` — streaming Yomitan and CC-CEDICT importers (Jitendex's 466 MB of JSON never has to
   fit in memory). Pure Kotlin.
 - `dict/` — SQLite storage. Glossaries are deflated with a preset dictionary trained on each

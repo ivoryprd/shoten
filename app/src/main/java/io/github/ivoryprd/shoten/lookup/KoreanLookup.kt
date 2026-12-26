@@ -1,5 +1,6 @@
 package io.github.ivoryprd.shoten.lookup
 
+import io.github.ivoryprd.shoten.util.Cjk
 import io.github.ivoryprd.shoten.util.Hangul
 
 /**
@@ -57,8 +58,9 @@ internal class KoreanLookup(private val source: TermSource) {
         }
         val (from, to, piece) = split(text, start, end, at)
         val found = likely(piece) + within(text, from, if (piece.isEmpty()) to else from + stemLength(text, from, to, piece), at)
+        if (found.isNotEmpty() || isCut(text, at) || isCut(text, at + 1)) return Found(text, found)
         // Single syllables say little, so only if there is nothing else.
-        return Found(text, found.ifEmpty { match(listOf(Candidate(at, at + 1, Deinflection(text.substring(at, at + 1), 0, emptyList())))).values.toList() })
+        return Found(text, match(listOf(Candidate(at, at + 1, Deinflection(text.substring(at, at + 1), 0, emptyList())))).values.toList())
     }
 
     /** How much of the text [from]..[to] is the word that [matches] found itself, without its particles or endings. */
@@ -115,6 +117,7 @@ internal class KoreanLookup(private val source: TermSource) {
         if (at !in from until to) return emptyList()
         val candidates = ArrayList<Candidate>()
         for (i in from..at) for (j in at + 1..to) {
+            if (isCut(text, i) || isCut(text, j)) continue
             val word = plain(text, i, j)
             if (word.length > 1) candidates.add(Candidate(i, j, Deinflection(word, 0, emptyList())))
         }
@@ -128,7 +131,7 @@ internal class KoreanLookup(private val source: TermSource) {
     private fun split(text: String, start: Int, end: Int, at: Int): Triple<Int, Int, List<TermMatch>> {
         val candidates = ArrayList<Candidate>()
         for (i in start until end) for (j in i + 1..minOf(end, i + MAX_PIECE)) {
-            if (!isWordChar(text[i]) || !isWordChar(text[j - 1])) continue
+            if (!isWordChar(text[i]) || !isWordChar(text[j - 1]) || isCut(text, i) || isCut(text, j)) continue
             for (form in KoreanDeinflector.deinflect(plain(text, i, j))) candidates.add(Candidate(i, j, form))
         }
         val pieces = match(candidates).values
@@ -253,6 +256,10 @@ internal class KoreanLookup(private val source: TermSource) {
         fun isWordChar(c: Char): Boolean = c.isLetterOrDigit()
 
         private fun isInWord(c: Char) = isWordChar(c) || c == JOINER
+
+        /** Whether [i] is in the middle of a Latin word or a number (but not between them: 3kg). */
+        private fun isCut(text: String, i: Int) =
+            i in 1 until text.length && Cjk.isLatin(text[i - 1]) && Cjk.isLatin(text[i]) && text[i - 1].isDigit() == text[i].isDigit()
 
         private fun wordEnd(text: String, from: Int): Int {
             var i = from

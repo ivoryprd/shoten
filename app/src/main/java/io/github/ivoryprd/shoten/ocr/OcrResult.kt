@@ -146,8 +146,9 @@ class OcrResult(val blocks: List<OcrBlock>, val width: Int, val height: Int) {
      * and Japanese; Latin words get a space between them.
      *
      * With [words], for languages with spaces between words (Korean), the text is from the start of
-     * the word at [start] on, and what is before [start] doesn't count towards [maxChars]. Lines are
-     * joined with a space, or with a line break if they may wrap in the middle of a word.
+     * the word at [start] on and to the end of the last one, and what is before [start] or left of
+     * the last word doesn't count towards [maxChars]. Lines are joined with a space, or with a line
+     * break if they may wrap in the middle of a word.
      */
     fun scanText(start: CharPosition, maxChars: Int, words: Boolean = false): ScanText {
         val from = if (words) wordStart(start) else start
@@ -160,7 +161,8 @@ class OcrResult(val blocks: List<OcrBlock>, val width: Int, val height: Int) {
         var ci = from.char
         var at = if (from == start) 0 else -1
         var count = 0
-        while (count < maxChars) {
+        fun isInWord() = isWord(line.chars.getOrNull(ci - 1)) && isWord(line.chars.getOrNull(ci))
+        while (count < maxChars || words && count < maxChars + MAX_WORD && isInWord()) {
             if (ci >= line.chars.size) {
                 val next = successors[ref]?.takeIf { visited.add(it) } ?: break
                 val nextLine = lineAt(next) ?: break
@@ -188,7 +190,6 @@ class OcrResult(val blocks: List<OcrBlock>, val width: Int, val height: Int) {
 
     /** The start of the word that the character at [position] is in, which can be on the line before. */
     private fun wordStart(position: CharPosition): CharPosition {
-        fun isWord(c: OcrChar?) = c != null && c.text.isNotEmpty() && Character.isLetterOrDigit(c.text.codePointAt(0))
         if (!isWord(charAt(position))) return position
         var start = position
         repeat(MAX_WORD) {
@@ -221,7 +222,9 @@ class OcrResult(val blocks: List<OcrBlock>, val width: Int, val height: Int) {
     }
 
     companion object {
-        /** How many characters a word can have before the one tapped, and a paragraph lines around one. */
+        private fun isWord(c: OcrChar?) = c != null && c.text.isNotEmpty() && Character.isLetterOrDigit(c.text.codePointAt(0))
+
+        /** How many characters a word can have before the one tapped or after the last one scanned, and a paragraph lines around one. */
         private const val MAX_WORD = 16
         private const val MAX_LINES = 40
 

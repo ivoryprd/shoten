@@ -150,4 +150,21 @@ class LookupEngineTest {
         assertEquals("strong", r.kanji.single().meanings.single())
         assertTrue(engine.lookupKanji("猫", Language.JAPANESE).isEmpty)
     }
+
+    @Test
+    fun latinLettersOfEitherWidth() {
+        val engine = LookupEngine(MemoryTermSource(listOf(japanese {
+            add("ＣＤ", "シーディー")
+            add("Ｔシャツ", "ティーシャツ")
+            add("Ｎ", "エヌ")
+            add("３人", "さんにん")
+        })))
+        fun first(text: String) = engine.lookup(text, Language.JAPANESE).let { r -> r.groups.firstOrNull()?.expression to r.matchLength }
+        for (text in listOf("CDを買う", "ＣＤを買う")) assertEquals("ＣＤ" to 2, first(text))
+        for (text in listOf("Tシャツ", "Ｔシャツ")) assertEquals("Ｔシャツ" to 4, first(text))
+        assertEquals("３人" to 2, first("3人で"))
+        // Not a letter of a word that isn't found, nor a digit of a number.
+        assertEquals(null to 0, first("NHKの番組"))
+        assertEquals("Ｎ" to 1, first("N・K"))
+    }
 }

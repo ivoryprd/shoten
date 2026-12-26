@@ -46,6 +46,7 @@ import io.github.ivoryprd.shoten.ocr.OcrResult
 import io.github.ivoryprd.shoten.ocr.OcrScript
 import io.github.ivoryprd.shoten.ocr.ScanText
 import io.github.ivoryprd.shoten.render.ResultsView
+import io.github.ivoryprd.shoten.reverse.English
 import io.github.ivoryprd.shoten.ui.LookupController
 import io.github.ivoryprd.shoten.ui.englishName
 import io.github.ivoryprd.shoten.ui.ownName
@@ -224,6 +225,9 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
         lookups = LookupController(context, scope, resultsView, object : LookupController.Listener {
             override fun onResult(result: LookupResult, nested: Boolean) = onLookupResult(result, nested)
             override fun onLeaving() = host.dismiss()
+            override fun onReverseLookup() {
+                scanStart?.let { lookUp(it) }
+            }
         })
 
         setOnApplyWindowInsetsListener { _, windowInsets ->
@@ -489,14 +493,32 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
         val result = screenshot.ocr ?: return
         // In landscape the card goes to the other half of the screen.
         if (initial && width > height) cardAtStart = x > width / 2f
-        val text = scanText(result, position)
-        if (text.text.isBlank()) return
+        if (scanText(result, position).text.isBlank()) return
         closeCorrection()
-        scan = text
-        scanStart = position
         screenshot.setSelection(listOf(position))
         hideStatus()
+        lookUp(position)
+    }
+
+    /** Looks up the text at [start] or, if that is English and reverse lookup is on, what means the same. Returns null if there is none. */
+    private fun lookUp(start: CharPosition): ScanText? {
+        val result = screenshot.ocr ?: return null
+        if (app.prefs.reverseLookup) {
+            val text = result.scanText(start, MAX_SCAN_CHARS, words = true)
+            val english = English.wordAt(text.text, text.at)
+            if (english != null) {
+                scan = text
+                scanStart = start
+                lookups.lookupMeaning(text.text, language, english)
+                return text
+            }
+        }
+        val text = scanText(result, start)
+        if (text.text.isBlank()) return null
+        scan = text
+        scanStart = start
         lookups.lookup(text.text, language, text.at)
+        return text
     }
 
     /** The text to look up for the character at [position]: from there on or, in Korean, from the start of its word. */
@@ -526,8 +548,14 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
             val length = result.matchLength
             if (s != null) {
                 screenshot.setSelection(if (length > 0) s.positionsCovering(length, start) else listOfNotNull(scanStart))
-                // The lookup of Korean text finds out where words go on in the next line.
-                header.append(if (result.text.length == s.text.length && language == Language.KOREAN) result.text else s.text)
+                header.append(
+                    when {
+                        // English words don't go on in the next line; for Korean ones, the lookup finds that out.
+                        result.meaning != null -> s.text.replace('\n', ' ')
+                        result.text.length == s.text.length && language == Language.KOREAN -> result.text
+                        else -> s.text
+                    },
+                )
                 val end = (start + length).coerceAtMost(header.length)
                 header.setSpan(StyleSpan(Typeface.BOLD), start.coerceAtMost(end), end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 header.setSpan(ForegroundColorSpan(ui.text), start.coerceAtMost(end), end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -709,15 +737,8 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
         val sameLine = position.block == start.block && position.line == start.line
         if (replacement == null && sameLine && (position.char < start.char || position == start && s.at > 0 && start.char > 0)) {
             start = start.copy(char = start.char - 1)
-            scanStart = start
         }
-        val text = scanText(corrected, start)
-        if (text.text.isBlank()) {
-            hideCard()
-            return
-        }
-        scan = text
-        lookups.lookup(text.text, language, text.at)
+        val text = lookUp(start) ?: return hideCard()
         showCorrection(if (replacement == null) min(index, text.positions.size - 1) else index)
     }
 

@@ -96,18 +96,26 @@ class OcrResultTest {
 
     @Test
     fun koreanIsScannedFromTheStartOfTheWord() {
-        val result = OcrResult(listOf(OcrBlock(listOf(korean("나는 학교에서, 공부했다", 0f, 0f)))), 400, 200)
-        // 에: with what is before it in its word, and at most as many characters after it.
+        val result = OcrResult(listOf(OcrBlock(listOf(korean("나는 학교에서, 공부했다 어제", 0f, 0f)))), 400, 200)
+        // 에: with what is before it in its word, and as many characters after it until a word ends.
         val scan = result.scanText(CharPosition(0, 0, 5), 6, words = true)
-        assertEquals("학교에서, 공부", scan.text)
+        assertEquals("학교에서, 공부했다", scan.text)
         assertEquals(2, scan.at)
         assertEquals(CharPosition(0, 0, 3), scan.positions[0])
         assertEquals(listOf(CharPosition(0, 0, 3), CharPosition(0, 0, 4)), scan.positionsCovering(2))
         assertEquals(listOf(CharPosition(0, 0, 9), CharPosition(0, 0, 10)), scan.positionsCovering(2, start = 6))
         // Punctuation isn't part of a word.
-        assertEquals(", 공부했다", result.scanText(CharPosition(0, 0, 7), 24, words = true).text)
+        assertEquals(", 공부했다 어제", result.scanText(CharPosition(0, 0, 7), 24, words = true).text)
         // Other languages are scanned from the character on.
         assertEquals("에서, 공", result.scanText(CharPosition(0, 0, 5), 5).text)
+    }
+
+    @Test
+    fun englishIsScannedInWholeWords() {
+        val lines = listOf(korean("The quick brown fox jumps", 0f, 0f), korean("over the lazy dog.", 0f, 30f))
+        val scan = OcrResult(listOf(OcrBlock(lines)), 600, 200).scanText(CharPosition(0, 0, 6), 26, words = true)
+        assertEquals("quick brown fox jumps\nover the", scan.text)
+        assertEquals(2, scan.at)
     }
 
     @Test

@@ -117,6 +117,21 @@ object Cjk {
         return out.toString()
     }
 
+    /** Whether [ch] is a Latin letter or a digit, of either width. */
+    fun isLatin(ch: Char): Boolean {
+        val c = if (ch in '！'..'～') ch - 0xFEE0 else ch
+        return c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9'
+    }
+
+    /**
+     * Converts ASCII letters, digits and signs to the full-width ones that Japanese dictionaries
+     * write them with (ＣＤ, Ｔシャツ), but not hyphens (Ｋ-ＰＯＰ).
+     */
+    fun toFullWidth(s: String): String {
+        if (s.none { it in '!'..'~' && it != '-' }) return s
+        return s.map { if (it in '!'..'~' && it != '-') it + 0xFEE0 else it }.joinToString("")
+    }
+
     // Kanji (and other characters) that OCR engines commonly output in place of similar-looking katakana.
     private val KATAKANA_LOOKALIKES = mapOf(
         '一' to 'ー', '－' to 'ー', '―' to 'ー', '—' to 'ー', '‐' to 'ー',

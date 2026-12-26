@@ -54,21 +54,35 @@ class ResultsView(context: Context) : LinearLayout(context) {
         orientation = VERTICAL
     }
 
-    fun showMessage(text: CharSequence) {
+    /** Shows [text] instead of results, with a button to do something about it ([action]) if there is [actionLabel]. */
+    fun showMessage(text: CharSequence, actionLabel: CharSequence? = null, action: () -> Unit = {}) {
         generation++
         removeAllViews()
         addView(ui.text(text, 15f * textScale, ui.muted).apply {
-            setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(18))
+            setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(if (actionLabel == null) 18 else 4))
         })
+        if (actionLabel == null) return
+        addView(Button(context, null, android.R.attr.borderlessButtonStyle).apply {
+            this.text = actionLabel
+            setTextColor(ui.accent)
+            isAllCaps = false
+            setPadding(ui.dp(20), 0, ui.dp(20), 0)
+            setOnClickListener { action() }
+        }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = ui.dp(6) })
     }
 
     /** How new results come in: as they are, or sliding in from the side a link or back leads to. */
     enum class Transition { NONE, FORWARD, BACK }
 
-    fun bind(rendered: RenderedResult, initialGroups: Int = 8, transition: Transition = Transition.NONE) {
+    /** Whether everything found is shown, or was asked for. */
+    val showsAll: Boolean get() = pendingGroups.isEmpty()
+
+    /** Shows [rendered]: the first few entries, with a button for the others unless [all] are to be shown. */
+    fun bind(rendered: RenderedResult, all: Boolean = false, transition: Transition = Transition.NONE) {
         generation++
         removeAllViews()
         val groups = rendered.groups
+        val initialGroups = if (all) groups.size else if (rendered.result.meaning != null) INITIAL_WORDS else INITIAL_GROUPS
         groups.take(initialGroups).forEach { addView(groupView(it)) }
         pendingGroups = groups.drop(initialGroups)
         if (pendingGroups.isNotEmpty()) addMoreButton()
@@ -111,6 +125,7 @@ class ResultsView(context: Context) : LinearLayout(context) {
     }
 
     private fun groupView(g: RenderedGroup): View {
+        g.open?.let { return wordView(g, it) }
         val container = LinearLayout(context).apply {
             orientation = VERTICAL
             setPadding(ui.dp(16), ui.dp(12), ui.dp(8), ui.dp(12))
@@ -144,10 +159,39 @@ class ResultsView(context: Context) : LinearLayout(context) {
             for (block in entry.blocks) container.addView(blockView(block, g.locale))
         }
 
+        return withDivider(container)
+    }
+
+    private fun withDivider(view: View): View {
         val wrapper = LinearLayout(context).apply { orientation = VERTICAL }
-        wrapper.addView(container)
+        wrapper.addView(view)
         wrapper.addView(View(context).apply { setBackgroundColor(ui.divider) }, LayoutParams(LayoutParams.MATCH_PARENT, 1))
         return wrapper
+    }
+
+    /** A word of a list: with what it means in brief, and a tap to [open] its entries. */
+    private fun wordView(g: RenderedGroup, open: () -> Unit): View {
+        val row = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(ui.dp(16), ui.dp(6), ui.dp(8), ui.dp(8))
+            setBackgroundResource(ui.pressable)
+            setOnClickListener { open() }
+        }
+        val texts = LinearLayout(context).apply { orientation = VERTICAL }
+        texts.addView(ui.text(g.header, 20f * textScale, ui.text).apply { textLocale = g.locale })
+        for (block in g.entries.flatMap { it.blocks }) {
+            if (block !is GlossBlock.Text) continue
+            texts.addView(ui.text(block.text, 14f * textScale, ui.muted).apply {
+                setLineSpacing(ui.dp(2).toFloat(), 1f)
+                setPadding(0, ui.dp(1), 0, 0)
+                maxLines = MAX_GIST_LINES
+                ellipsize = TextUtils.TruncateAt.END
+            })
+        }
+        row.addView(texts, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(ui.iconButton(R.drawable.ic_copy, context.getString(R.string.action_copy)) { copy(g.copyText) })
+        return withDivider(row)
     }
 
     private fun chipLine(text: CharSequence) = ui.text(text, 14f * textScale, ui.text).apply {
@@ -397,6 +441,8 @@ class ResultsView(context: Context) : LinearLayout(context) {
         val text = context.getColor(R.color.text_primary)
         val muted = context.getColor(R.color.text_secondary)
         val accent = context.getColor(R.color.accent)
+        val error = context.getColor(R.color.error)
+        val chipText = context.getColor(R.color.chip_text)
         val divider = context.getColor(R.color.divider)
 
         /** The background of what can be pressed: ripples. */
@@ -428,6 +474,11 @@ class ResultsView(context: Context) : LinearLayout(context) {
 
     companion object {
         private val IMAGE_EXECUTOR = Executors.newSingleThreadExecutor()
+
+        /** How many entries are shown at first, and how many words of a list. */
+        private const val INITIAL_GROUPS = 8
+        private const val INITIAL_WORDS = 12
+        private const val MAX_GIST_LINES = 3
 
         /** Builds the render theme from the current configuration and settings. */
         fun theme(context: Context, textScale: Float): RenderTheme {

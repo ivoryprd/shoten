@@ -21,6 +21,7 @@ import android.text.style.SuperscriptSpan
 import android.text.style.UnderlineSpan
 import io.github.ivoryprd.shoten.lookup.DictionaryRef
 import io.github.ivoryprd.shoten.lookup.Pinyin
+import io.github.ivoryprd.shoten.lookup.TermGroup
 import io.github.ivoryprd.shoten.lookup.TermRow
 import java.net.URLDecoder
 import java.util.Locale
@@ -69,6 +70,9 @@ interface LinkHandler {
 
     /** Shows the kanji dictionaries' entries for [character]. */
     fun onLookupKanji(character: String) {}
+
+    /** Shows the entries of [word], found by its meaning. */
+    fun onOpenWord(word: TermGroup) {}
 
     fun onOpenUrl(url: String)
     fun onShowNote(text: String)

@@ -43,6 +43,10 @@ class KoreanLookupTest {
         add("고속도로", "", -1, gloss = """["고속 도로",["붙여쓰기"]]""")
         term("가라오께", "", null, "", "", 0, """[["가라오케",["이형태"]]]""", sequence++, "")
         add("가라오케", "n", 1)
+        add("t", "n", 0)
+        add("CD", "n", 1)
+        add("명", "n", 3, "名")
+        add("3", "n", 0)
         finish(DictionaryMetadata("KRDICT", "1", 3, Language.KOREAN, "en"))
     }
     private val engine = LookupEngine(MemoryTermSource(listOf(dict)))
@@ -136,6 +140,20 @@ class KoreanLookupTest {
         assertEquals(3, apart.matchStart)
         assertEquals("나", words("|나는\n학교에")[0])
         assertEquals(listOf("progressive", "polite"), tap("|먹고\n있어요").groups[0].reasons)
+    }
+
+    @Test
+    fun latinWordsAreNotCutIntoLetters() {
+        for (text in listOf("|to listen", "listen |to", "lis|ten", "1|34", "|CDs")) {
+            assertTrue(text, words(text).none { it == "t" || it == "3" || it == "CD" })
+        }
+        assertEquals("t", words("|t")[0])
+        assertEquals("CD", words("|CD를 샀다")[0])
+        assertEquals("CD", words("C|D를 샀다")[0])
+        // A number and what it counts are two words even without a space.
+        assertEquals("명", words("3|명")[0])
+        assertEquals("3", words("|3명")[0])
+        assertEquals("t", words("3|t")[0])
     }
 
     @Test

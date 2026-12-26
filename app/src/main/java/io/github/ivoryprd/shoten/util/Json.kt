@@ -16,8 +16,8 @@ enum class JsonToken { BEGIN_ARRAY, END_ARRAY, BEGIN_OBJECT, END_OBJECT, NAME, S
  * Values read with [readTree] are represented as: `null`, [Boolean], [Long] (integral numbers that
  * fit), [Double] (other numbers), [String], [List] and [Map] (insertion ordered).
  */
-class JsonReader(private val input: Reader) : Closeable {
-    private val buffer = CharArray(BUFFER_SIZE)
+class JsonReader(private val input: Reader, bufferSize: Int = BUFFER_SIZE) : Closeable {
+    private val buffer = CharArray(bufferSize)
     private var pos = 0
     private var limit = 0
 
@@ -361,7 +361,7 @@ class JsonReader(private val input: Reader) : Closeable {
     private fun syntax(message: String) = JsonException("$message near character $charsConsumed")
 
     companion object {
-        private const val BUFFER_SIZE = 64 * 1024
+        const val BUFFER_SIZE = 64 * 1024
         private const val MAX_STACK_DEPTH = 4096
         private const val MAX_TREE_DEPTH = 1000
 
@@ -384,7 +384,8 @@ class JsonReader(private val input: Reader) : Closeable {
 object Json {
     /** Parses a complete JSON document into a tree (see [JsonReader.readTree]). */
     fun parse(text: String): Any? {
-        JsonReader(StringReader(text)).use { reader ->
+        // Glossaries are parsed by the thousand, so the buffer is no larger than needed.
+        JsonReader(StringReader(text), text.length.coerceIn(1, JsonReader.BUFFER_SIZE)).use { reader ->
             val value = reader.readTree()
             if (reader.peek() != JsonToken.END_DOCUMENT) throw JsonException("Unexpected data after the document")
             return value

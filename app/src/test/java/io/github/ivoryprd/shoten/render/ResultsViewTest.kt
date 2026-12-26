@@ -4,10 +4,14 @@ import android.app.Activity
 import android.app.Application
 import android.os.Looper
 import android.view.View
-import android.view.ViewGroup
 import android.widget.TextView
 import io.github.ivoryprd.shoten.lookup.Language
 import io.github.ivoryprd.shoten.lookup.LookupResult
+import io.github.ivoryprd.shoten.reverse.MeaningQuery
+import io.github.ivoryprd.shoten.testing.idle
+import io.github.ivoryprd.shoten.testing.shownIn
+import io.github.ivoryprd.shoten.testing.visibleTexts
+import io.github.ivoryprd.shoten.testing.visibleViews
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -36,11 +40,7 @@ class ResultsViewTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
-    private fun texts(of: View = view): List<TextView> = when {
-        of.visibility != View.VISIBLE -> emptyList()
-        of is ViewGroup -> (0 until of.childCount).flatMap { texts(of.getChildAt(it)) }
-        else -> listOfNotNull(of as? TextView)
-    }
+    private fun texts(of: View = view): List<TextView> = visibleTexts(of)
 
     private fun shown() = texts().map { it.text.toString() }.filter { "example" in it }
 
@@ -69,5 +69,39 @@ class ResultsViewTest {
         assertEquals(2, shown().size)
         // Screen readers don't read the arrow.
         assertEquals("Examples 2", texts().single { "Examples" in it.text }.contentDescription.toString())
+    }
+
+    @Test
+    fun wordsAreListedAndOpenWhenTapped() {
+        val opened = ArrayList<String>()
+        val words = (1..30).map { i ->
+            val gist = RenderedEntry("Jitendex", null, listOf(GlossBlock.Text("meaning $i")))
+            RenderedGroup("語$i", null, "語$i", null, null, listOf(gist), Locale.JAPANESE) { opened.add("語$i") }
+        }
+        val result = LookupResult("meaning", Language.JAPANESE, emptyList(), emptyList(), meaning = MeaningQuery("meaning"))
+        view.bind(RenderedResult(result, words, emptyList()))
+        assertEquals(listOf("語1", "meaning 1", "語2", "meaning 2"), shownIn(view).take(4))
+        assertFalse(view.showsAll)
+        assertEquals("Show 18 more", shownIn(view).last())
+        visibleViews(view).first { it.hasOnClickListeners() }.performClick()
+        assertEquals(listOf("語1"), opened)
+        texts().last().performClick()
+        idle()
+        assertTrue(view.showsAll)
+        assertEquals(60, shownIn(view).size)
+        // Back in the list, all of them are there again.
+        view.bind(RenderedResult(result, words, emptyList()), all = true)
+        assertEquals(60, shownIn(view).size)
+    }
+
+    @Test
+    fun messagesCanHaveAButton() {
+        var pressed = 0
+        view.showMessage("Nothing.", "Do something") { pressed++ }
+        assertEquals(listOf("Nothing.", "Do something"), shownIn(view))
+        texts().last().performClick()
+        assertEquals(1, pressed)
+        view.showMessage("Nothing.")
+        assertEquals(listOf("Nothing."), shownIn(view))
     }
 }

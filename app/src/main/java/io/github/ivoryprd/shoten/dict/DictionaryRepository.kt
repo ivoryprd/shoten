@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import io.github.ivoryprd.shoten.dict.importer.DictionaryMetadata
+import io.github.ivoryprd.shoten.dict.importer.ImportCancelledException
 import io.github.ivoryprd.shoten.dict.importer.ImportCounts
 import io.github.ivoryprd.shoten.lookup.DictionaryRef
 import io.github.ivoryprd.shoten.lookup.KanjiRow
@@ -12,12 +13,15 @@ import io.github.ivoryprd.shoten.lookup.Language
 import io.github.ivoryprd.shoten.lookup.TermMetaRow
 import io.github.ivoryprd.shoten.lookup.TermRow
 import io.github.ivoryprd.shoten.lookup.TermSource
+import io.github.ivoryprd.shoten.reverse.MeaningSource
+import io.github.ivoryprd.shoten.reverse.WordFrequencies
 import io.github.ivoryprd.shoten.util.Json
 import io.github.ivoryprd.shoten.util.asJsonArray
 import io.github.ivoryprd.shoten.util.asJsonObject
 import io.github.ivoryprd.shoten.util.number
 import io.github.ivoryprd.shoten.util.string
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.locks.ReentrantReadWriteLock
@@ -84,15 +88,19 @@ class DictionaryRepository(private val dir: File) {
     private val registryFile = File(dir, "registry.json")
     private var dictionaries: List<InstalledDictionary> = emptyList()
     private val open = HashMap<String, DictionaryDb>()
+    private val openMeanings = HashMap<String, MeaningDb>()
+
+    /** Dictionaries whose meanings couldn't be indexed. That is not tried again until the app is restarted. */
+    private val unindexable = HashSet<String>()
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     init {
         dir.mkdirs()
         dictionaries = loadRegistry()
-        // Remove leftovers of interrupted imports.
+        // Remove leftovers of interrupted imports, and indexes that another version of the app made.
         dir.listFiles()?.forEach { f ->
-            val known = dictionaries.any { f.name.startsWith(it.id + ".db") }
+            val known = dictionaries.any { f.name.startsWith(it.id + ".db") || f.name.startsWith(meaningFile(it).name) }
             if (!known && f.name != registryFile.name) f.delete()
         }
     }
@@ -213,9 +221,10 @@ class DictionaryRepository(private val dir: File) {
         }
     }
 
-    private fun enabledDatabases(language: Language?): List<DictionaryDb> =
+    private fun enabled(language: Language?): List<InstalledDictionary> =
         dictionaries.filter { it.enabled && (language == null || it.language == language || it.language == Language.OTHER) }
-            .mapNotNull { openLocked(it.id) }
+
+    private fun enabledDatabases(language: Language?): List<DictionaryDb> = enabled(language).mapNotNull { openLocked(it.id) }
 
     /** Lookup access to enabled dictionaries. */
     val termSource: TermSource = object : TermSource {
@@ -237,17 +246,85 @@ class DictionaryRepository(private val dir: File) {
             }
     }
 
+    // --- Reverse lookup ---------------------------------------------------------------------
+
+    /** Access to what the enabled dictionaries' [MeaningDb]s have. */
+    val meaningSource = MeaningSource { language, action ->
+        lock.read { enabled(language).forEach { d -> openMeaningsLocked(d)?.let(action) } }
+    }
+
+    /** The index of [d], whose words' frequencies depend on the language. */
+    private fun meaningFile(d: InstalledDictionary) = File(dir, "${d.id}.meanings${MeaningDb.VERSION}${d.language.code}.db")
+
+    private fun openMeaningsLocked(d: InstalledDictionary): MeaningDb? {
+        val file = meaningFile(d)
+        val terms = openLocked(d.id) ?: return null
+        synchronized(open) {
+            openMeanings[file.name]?.let { return it }
+            if (!file.exists()) return null
+            return try {
+                MeaningDb(file, terms).also { openMeanings[file.name] = it }
+            } catch (e: Exception) {
+                Log.e(TAG, "Cannot open the index of ${d.title}", e)
+                // It is made again.
+                file.delete()
+                null
+            }
+        }
+    }
+
+    /** The enabled dictionaries (those for [language], if given) that can't be searched by meaning before they are indexed. */
+    fun withoutMeanings(language: Language? = null): List<InstalledDictionary> = lock.read {
+        enabled(language).filter { it.terms > 0 && it.id !in unindexable && !meaningFile(it).exists() }
+    }
+
+    /**
+     * Indexes the meanings of [d], which takes a while: lookups and changes go on meanwhile. The
+     * index is kept until the dictionary is updated or deleted.
+     */
+    fun indexMeanings(d: InstalledDictionary, frequencies: WordFrequencies, isCancelled: () -> Boolean, onProgress: (Float) -> Unit) {
+        val temp = newDatabaseFile()
+        try {
+            DictionaryDb(File(dir, "${d.id}.db"), d.id).use { terms ->
+                terms.language = d.language
+                MeaningDb.build(terms, temp, frequencies, isCancelled, onProgress)
+            }
+            lock.write {
+                if (dictionaries.any { it.id == d.id }) {
+                    removeMeanings(d.id)
+                    if (!temp.renameTo(meaningFile(d))) throw IOException("Cannot store the index")
+                }
+            }
+        } catch (e: ImportCancelledException) {
+            throw e
+        } catch (e: Throwable) {
+            lock.write { unindexable.add(d.id) }
+            throw e
+        } finally {
+            SQLiteDatabase.deleteDatabase(temp)
+        }
+        notifyChanged()
+    }
+
+    private fun removeMeanings(id: String) {
+        val files = dir.listFiles { f -> f.name.startsWith("$id.meanings") }.orEmpty()
+        synchronized(open) { files.forEach { openMeanings.remove(it.name)?.close() } }
+        files.forEach { it.delete() }
+    }
+
     /** Closes open databases (e.g. when memory is low); they are reopened on demand. */
     fun closeAll() {
         lock.write {
             synchronized(open) {
-                open.values.forEach { it.close() }
+                (openMeanings.values + open.values).forEach { it.close() }
+                openMeanings.clear()
                 open.clear()
             }
         }
     }
 
     private fun removeFiles(id: String) {
+        removeMeanings(id)
         synchronized(open) { open.remove(id)?.close() }
         SQLiteDatabase.deleteDatabase(File(dir, "$id.db"))
     }

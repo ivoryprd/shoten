@@ -12,10 +12,19 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:popupMenuStyle">@style/Shoten.PopupMenu</item>
+        <item name="android:alertDialogTheme">@style/Theme.Shoten.Dialog</item>
     </style>
 
     <style name="Shoten.PopupMenu" parent="android:Widget.Material.PopupMenu">
         <item name="android:popupBackground">@drawable/bg_menu</item>
         <item name="android:dropDownVerticalOffset">4dp</item>
+    </style>
+
+    <style name="Theme.Shoten.Dialog" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:textColorPrimary">@color/text_primary</item>
+        <item name="android:textColorSecondary">@color/text_secondary</item>
+        <item name="android:windowBackground">@drawable/bg_dialog</item>
+        <item name="android:buttonBarButtonStyle">@style/Shoten.DialogButton</item>
     </style>
 </resources>
