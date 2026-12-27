@@ -23,6 +23,9 @@ class CharSuggestions(
     /** The image of a character as [GlyphFeatures] takes it, in its vertical form if [vertical] (see [GlyphRenderer]). */
     private val render: (text: String, language: Language, vertical: Boolean) -> FloatArray,
 ) {
+    /** A character, and how much it looks like the one on the screen (at most a little over 1). */
+    class Likeness(val char: String, val likeness: Float)
+
     private class Shapes(val chars: List<String>, val values: ByteArray, val size: Int)
 
     private val shapes = HashMap<Language, Shapes>()
@@ -31,19 +34,19 @@ class CharSuggestions(
     }
 
     /**
-     * The characters that [char] may really be, the likeliest first: if its image [cell] is known
+     * The characters that [char] may really be (some fifty of them), the likeliest first: if its image [cell] is known
      * (see [GlyphFeatures.cellInk]), by how much they look like it, else by how much they look
      * like [char] (which is quick). The first time for a language with an image takes a while:
      * every character is drawn. In [vertical] text, characters are compared in their vertical
      * forms (small kana and punctuation in the upper right, the long vowel mark turned).
      */
-    fun suggest(char: String, cell: FloatArray?, language: Language, vertical: Boolean = false, max: Int = 16): List<String> {
+    fun suggest(char: String, cell: FloatArray?, language: Language, vertical: Boolean = false): List<Likeness> {
         val near = similar.of(char, language)
-        if (cell == null) return near.take(max)
-        return synchronized(this) { byImage(char, near, cell, language, vertical, max) }
+        if (cell == null) return near.mapIndexed { i, c -> Likeness(c, 1f - i * 0.01f) }
+        return synchronized(this) { byImage(char, near, cell, language, vertical) }
     }
 
-    private fun byImage(char: String, near: List<String>, cell: FloatArray, language: Language, vertical: Boolean, max: Int): List<String> {
+    private fun byImage(char: String, near: List<String>, cell: FloatArray, language: Language, vertical: Boolean): List<Likeness> {
         val shape = GlyphFeatures.shape(cell)
         val all = shapesOf(language)
         val rough = FloatArray(all.chars.size) { i ->
@@ -58,10 +61,8 @@ class CharSuggestions(
         val image = GlyphFeatures.of(cell)
         // The look-alikes of what was read are likelier than other characters that look as much like the image.
         return candidates
-            .map { c -> c to GlyphFeatures.similarity(image, featuresOf(c, language, vertical)) + if (c in near) NEAR else 0f }
-            .sortedByDescending { it.second }
-            .take(max)
-            .map { it.first }
+            .map { c -> Likeness(c, GlyphFeatures.similarity(image, featuresOf(c, language, vertical)) + if (c in near) NEAR else 0f) }
+            .sortedByDescending { it.likeness }
     }
 
     private fun featuresOf(char: String, language: Language, vertical: Boolean): FloatArray =

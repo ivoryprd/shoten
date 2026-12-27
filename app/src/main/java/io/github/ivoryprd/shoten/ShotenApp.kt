@@ -11,10 +11,12 @@ import io.github.ivoryprd.shoten.dict.ImportState
 import io.github.ivoryprd.shoten.lookup.HanjaTable
 import io.github.ivoryprd.shoten.lookup.Language
 import io.github.ivoryprd.shoten.lookup.LookupEngine
+import io.github.ivoryprd.shoten.lookup.WordFit
 import io.github.ivoryprd.shoten.ocr.CharSuggestions
 import io.github.ivoryprd.shoten.ocr.GlyphRenderer
 import io.github.ivoryprd.shoten.ocr.OcrEngine
 import io.github.ivoryprd.shoten.ocr.SimilarChars
+import io.github.ivoryprd.shoten.reverse.WordFrequencies
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
 import java.io.File
@@ -38,6 +40,9 @@ class ShotenApp : Application() {
 
     /** Suggestions for correcting recognized characters, loaded when first used. */
     val charSuggestions: CharSuggestions by lazy { CharSuggestions(SimilarChars { assets.open(it) }, GlyphRenderer()::ink) }
+
+    /** Which of those make words with the text around them; only to be used on the [lookupDispatcher]. */
+    val wordFit: WordFit by lazy { WordFit(dictionaries.termSource, WordFrequencies { assets.open(it) }) }
 
     /** Lookups run one at a time on this thread. */
     val lookupDispatcher: CoroutineDispatcher = Executors.newSingleThreadExecutor { r ->

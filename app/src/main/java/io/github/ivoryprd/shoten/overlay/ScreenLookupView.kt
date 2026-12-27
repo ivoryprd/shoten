@@ -38,6 +38,7 @@ import io.github.ivoryprd.shoten.R
 import io.github.ivoryprd.shoten.ShotenApp
 import io.github.ivoryprd.shoten.lookup.Language
 import io.github.ivoryprd.shoten.lookup.LookupResult
+import io.github.ivoryprd.shoten.lookup.WordFit
 import io.github.ivoryprd.shoten.ocr.CharPosition
 import io.github.ivoryprd.shoten.ocr.CharSuggestions
 import io.github.ivoryprd.shoten.ocr.OcrModelUnavailableException
@@ -685,42 +686,36 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
         if (count == 0) return closeCorrection()
         val selected = index.coerceIn(0, count - 1)
         correctionPanel.setText((0 until count).map { result.charAt(s.positions[it])?.text.orEmpty() }, selected)
-        val char = result.charAt(s.positions[selected]) ?: return
+        val position = s.positions[selected]
+        val char = result.charAt(position) ?: return
         val language = language
         suggestJob?.cancel()
         suggestJob = scope.launch {
             // The known look-alikes at once, then what looks like the character on the screen
             // (the first time, every character is drawn, which takes a moment).
             val near = withContext(Dispatchers.Default) { app.charSuggestions.suggest(char.text, null, language) }
-            if (near.isNotEmpty()) correctionPanel.setSuggestions(withContext(app.lookupDispatcher) { byWords(s, selected, char.text, near, language) }, final = false)
+            if (near.isNotEmpty()) correctionPanel.setSuggestions(byWords(near, result, position, char.text, language), final = false)
             val start = System.nanoTime()
-            val vertical = result.lineAt(s.positions[selected])?.vertical == true
+            val vertical = result.lineAt(position)?.vertical == true
             val suggestions = withContext(Dispatchers.Default) {
                 val cell = char.box?.let { box -> readable()?.let { CharSuggestions.cellOf(it, box) } }
                 app.charSuggestions.suggest(char.text, cell, language, vertical)
             }
-            Log.d(TAG, "Suggestions for ${char.text} in ${(System.nanoTime() - start) / 1_000_000} ms")
-            correctionPanel.setSuggestions(withContext(app.lookupDispatcher) { byWords(s, selected, char.text, suggestions, language) })
+            val compared = System.nanoTime()
+            correctionPanel.setSuggestions(byWords(suggestions, result, position, char.text, language))
+            Log.d(TAG, "Suggestions for ${char.text} in ${(compared - start) / 1_000_000} ms, their words in ${(System.nanoTime() - compared) / 1_000_000} ms")
         }
     }
 
     /**
-     * [suggestions] for the character at [index] of [s], those that make the text read as a
-     * longer dictionary word through it first (末来 corrected to 未来, say).
+     * The likeliest of [candidates] for the character [old] at [position], first those that make a
+     * dictionary word with the text around it (末来 corrected to 未来, say).
      */
-    private fun byWords(s: ScanText, index: Int, old: String, suggestions: List<String>, language: Language): List<CorrectionPanel.Suggestion> {
-        val offset = s.offsets[index]
-        if (offset + old.length > s.text.length) return suggestions.map { CorrectionPanel.Suggestion(it, false) }
-        // How long the word is that is found in the text and goes through the character.
-        fun wordThrough(text: String): Int {
-            val r = app.lookupEngine.lookup(text, language, maxGroups = 1, at = if (language == Language.KOREAN) offset else 0)
-            return if (offset in r.matchStart until r.matchStart + r.matchLength) r.matchLength else 0
-        }
-        val before = wordThrough(s.text)
-        return suggestions.mapIndexed { i, c ->
-            val makesWord = i < WORD_CHECKS && wordThrough(s.text.substring(0, offset) + c + s.text.substring(offset + old.length)).let { it > before && it > c.length }
-            CorrectionPanel.Suggestion(c, makesWord)
-        }.sortedBy { !it.makesWord }
+    private suspend fun byWords(
+        candidates: List<CharSuggestions.Likeness>, result: OcrResult, position: CharPosition, old: String, language: Language,
+    ): List<CorrectionPanel.Suggestion> = withContext(app.lookupDispatcher) {
+        val text = result.textAround(position, WordFit.MAX_WORD, words = language == Language.KOREAN)
+        app.wordFit.rank(candidates, text.text, text.at, old.length, language).take(SUGGESTIONS).map { CorrectionPanel.Suggestion(it.char, it.makesWord) }
     }
 
     /** Puts [replacement] in place of the character at [index] of the scanned text (null deletes it), and looks it up again. */
@@ -921,8 +916,8 @@ class ScreenLookupView(context: Context, private val host: Host) : FrameLayout(c
         /** How many characters of the scanned text can be corrected. */
         private const val CORRECTION_CHARS = 12
 
-        /** How many suggestions are checked for making a word. */
-        private const val WORD_CHECKS = 12
+        /** How many characters are suggested for one. */
+        private const val SUGGESTIONS = 16
 
         /**
          * The offset closest to [current] that puts the range [start, end] within [min, max]. If

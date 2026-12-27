@@ -128,7 +128,7 @@ internal class KoreanLookup(private val source: TermSource) {
      * Splits the word [start]..[end], which isn't in the dictionaries, into the likeliest pieces
      * that are (환경오염이 into 환경 and 오염이), and returns the one at [at] and its matches.
      */
-    private fun split(text: String, start: Int, end: Int, at: Int): Triple<Int, Int, List<TermMatch>> {
+    private fun split(text: String, start: Int, end: Int, at: Int): Split {
         val candidates = ArrayList<Candidate>()
         for (i in start until end) for (j in i + 1..minOf(end, i + MAX_PIECE)) {
             if (!isWordChar(text[i]) || !isWordChar(text[j - 1]) || isCut(text, i) || isCut(text, j)) continue
@@ -151,7 +151,28 @@ internal class KoreanLookup(private val source: TermSource) {
         var to = end
         while (from[to] > at) to = from[to]
         val unknown = costOfUnknown(text, from[to], to)
-        return Triple(from[to], to, pieces[from[to] to to]?.takeIf { p -> p.minOf { it.cost } <= unknown }.orEmpty())
+        return Split(from[to], to, pieces[from[to] to to]?.takeIf { p -> p.minOf { it.cost } <= unknown }.orEmpty(), cost[end])
+    }
+
+    /** A piece of a word, from [start] to [end], and what all of the word's pieces cost. */
+    private data class Split(val start: Int, val end: Int, val matches: List<TermMatch>, val cost: Int)
+
+    /**
+     * How likely the word at [at] in [raw] (see [find]) is, with whatever is attached to it. A
+     * syllable is not part of a word just because it has particles (코에서) or can be a rare form
+     * with some (걺에서).
+     */
+    fun read(raw: String, at: Int): Reading {
+        if (at !in raw.indices || !isWordChar(raw[at])) return Reading((PIECE + UNKNOWN).toFloat(), 0)
+        val text = settleBreaks(raw, at)
+        var start = at
+        while (start > 0 && at - start < MAX_BEFORE && isInWord(text[start - 1])) start--
+        while (!isWordChar(text[start])) start++
+        val piece = split(text, start, wordEnd(text, start), at)
+        val best = piece.matches.minByOrNull { it.cost } ?: return Reading(piece.cost.toFloat(), 0)
+        val word = best.row.expression
+        val isWord = word.length > (if (isVerb(best.row)) 2 else 1) || isVerb(best.row) && best.cost <= PIECE + LIKELY_FORM
+        return Reading(piece.cost.toFloat(), if (isWord) piece.end - piece.start else 1)
     }
 
     companion object {
@@ -197,6 +218,9 @@ internal class KoreanLookup(private val source: TermSource) {
         private const val SHORT = 3
         private const val AFFIX = 15
 
+        /** What a form of a verb with a stem of one syllable costs at most that isn't likely by chance (갔어요, but not 걺에서). */
+        private const val LIKELY_FORM = 15
+
         /** How much less likely than apart words can be together. */
         private const val APART = 8
 
@@ -222,10 +246,11 @@ internal class KoreanLookup(private val source: TermSource) {
         /** KRDICT's tags of words that don't take particles or endings. */
         private val AS_THEY_STAND = listOf("Affix", "Determiner", "Ending of a Word", "Expression", "Particle")
 
+        private fun isVerb(row: TermRow) = row.rules.split(' ').any { it == "v" || it == "adj" }
+
         /** How rare the word itself is. */
         fun costOf(row: TermRow): Int {
-            val verb = row.rules.split(' ').any { it == "v" || it == "adj" }
-            val level = if (row.score == 0) UNKNOWN_LEVEL else (if (verb) VERB_COSTS else OTHER_COSTS)[(row.score / 100).coerceIn(0, 3)]
+            val level = if (row.score == 0) UNKNOWN_LEVEL else (if (isVerb(row)) VERB_COSTS else OTHER_COSTS)[(row.score / 100).coerceIn(0, 3)]
             return level + if (isAffix(row)) AFFIX else 0
         }
 

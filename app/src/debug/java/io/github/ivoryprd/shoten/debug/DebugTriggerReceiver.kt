@@ -151,7 +151,7 @@ class DebugTriggerReceiver : BroadcastReceiver() {
                     repeat(2) { round ->
                         val start = System.nanoTime()
                         val suggestions = app.charSuggestions.suggest(char, cell, language, intent.getBooleanExtra("vertical", false))
-                        Log.i(TAG, "Suggestions for $char (${if (round == 0) "first" else "again"}, ${(System.nanoTime() - start) / 1_000_000} ms): ${suggestions.joinToString("")}")
+                        Log.i(TAG, "Suggestions for $char (${if (round == 0) "first" else "again"}, ${(System.nanoTime() - start) / 1_000_000} ms): ${suggestions.take(16).joinToString("") { it.char }}")
                     }
                 }.start()
             }

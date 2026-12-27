@@ -134,6 +134,24 @@ class OcrResultTest {
     }
 
     @Test
+    fun textAroundACharacter() {
+        // 私は昨日末 | 来について考えた。: 来, with what is before it on the line that wraps.
+        fun line(text: String, y: Float) = OcrResult.buildLine(listOf(text to Box(0f, y, text.length * 20f, y + 20f)), null)
+        val result = OcrResult(listOf(OcrBlock(listOf(line("私は昨日末", 0f), line("来について考", 30f), line("えた。", 60f)))), 400, 200)
+        val around = result.textAround(CharPosition(0, 1, 0), 3)
+        assertEquals("昨日末来につい", around.text)
+        assertEquals(3, around.at)
+        // As far as there is text.
+        assertEquals("私は昨日", result.textAround(CharPosition(0, 0, 1), 2).text)
+        assertEquals(1, result.textAround(CharPosition(0, 0, 1), 2).at)
+        assertEquals("考えた。", result.textAround(CharPosition(0, 2, 1), 2).text)
+        // Korean goes by whole words.
+        val korean = OcrResult(listOf(OcrBlock(listOf(korean("나는 학교에서 공부했다", 0f, 0f)))), 400, 200).textAround(CharPosition(0, 0, 4), 2, words = true)
+        assertEquals("학교에서", korean.text)
+        assertEquals(1, korean.at)
+    }
+
+    @Test
     fun punctuationInKoreanTextIsNarrow() {
         // As in Noto Sans: 40 px a syllable, 11 px a full stop, 21 px a question mark.
         val chars = OcrResult.buildLine(listOf("좋네요." to Box(0f, 0f, 131f, 40f)), null).chars

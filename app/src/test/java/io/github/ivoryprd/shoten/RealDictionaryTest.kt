@@ -6,6 +6,9 @@ import io.github.ivoryprd.shoten.lookup.HanjaTable
 import io.github.ivoryprd.shoten.lookup.Language
 import io.github.ivoryprd.shoten.lookup.LookupEngine
 import io.github.ivoryprd.shoten.lookup.LookupResult
+import io.github.ivoryprd.shoten.lookup.WordFit
+import io.github.ivoryprd.shoten.ocr.CharSuggestions
+import io.github.ivoryprd.shoten.reverse.WordFrequencies
 import io.github.ivoryprd.shoten.testing.MemoryDictionary
 import io.github.ivoryprd.shoten.testing.MemoryMeanings
 import io.github.ivoryprd.shoten.testing.MemoryTermSource
@@ -149,6 +152,49 @@ class RealDictionaryTest {
         assertTop(ja("コ一ヒ一"), "コーヒー", length = 4)
         assertTop(ja("ﾃﾞｰﾀ"), "データ", length = 3)
     }
+
+    /** What is suggested first for the characters in brackets, of look-alikes of theirs (the likest first), and if it makes a word. */
+    private fun assertCorrected(dict: MemoryDictionary?, vararg expected: Triple<String, String, Pair<String, Boolean>>) {
+        assumeTrue("Dictionary not available", dict != null)
+        val fit = WordFit(MemoryTermSource(listOf(dict!!)), WordFrequencies { File("src/main/assets/$it").inputStream() })
+        val found = expected.map { (text, alike, _) ->
+            val at = text.indexOf('[')
+            val candidates = alike.mapIndexed { i, c -> CharSuggestions.Likeness(c.toString(), 0.95f - 0.01f * i) }
+            fit.rank(candidates, text.filter { it !in "[]" }, at, text.indexOf(']') - at - 1, dict.language).first().let { it.char to it.makesWord }
+        }
+        assertEquals(expected.map { it.first to it.third }, expected.map { it.first }.zip(found))
+    }
+
+    @Test
+    fun correctedJapanese() = assertCorrected(
+        jitendex,
+        Triple("私は[末]来が見える", "木未米本", "未" to true),
+        Triple("あの高[佼]生は", "絞狡交校", "校" to true),
+        Triple("食[ぺ]られなかった", "へベべ", "べ" to true),
+        Triple("東京[ダ]ワーの夜", "ヌクケタ", "タ" to true),
+        Triple("本[ほ]読まない", "ぼはばま", "は" to false),
+        Triple("カフェでコーヒ[一]を飲んだ", "―二ー", "ー" to true),
+    )
+
+    @Test
+    fun correctedChinese() = assertCorrected(
+        cedict,
+        Triple("我们需要一个洋细的计[刘]。", "刻则划", "划" to true),
+        Triple("周[未]我在家玩", "来木末", "末" to true),
+        Triple("我們去公[圍]吧", "圓國園", "園" to true),
+    )
+
+    @Test
+    fun correctedKorean() = assertCorrected(
+        krdict,
+        Triple("오늘 [달]씨가 정말 좋네요", "탈남날", "날" to true),
+        Triple("친구를 만[냤]어요", "낫냈났", "났" to true),
+        Triple("학[고]에서", "그코교", "교" to true),
+        Triple("밥을 [멱]었다", "먁덕먹", "먹" to true),
+        // Words by themselves, and rare forms by chance, aren't highlighted.
+        Triple("[고]에서", "꼬코", "코" to false),
+        Triple("[걺]에서", "겲깖", "깖" to false),
+    )
 
     @Test
     fun koreanSentences() {

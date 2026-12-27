@@ -69,9 +69,9 @@ class GlyphFeaturesTest {
         val similar = SimilarChars { "い\tか\nか\tい\nう\tえ\nえ\tう\nお\tえ\n".byteInputStream() }
         val suggestions = CharSuggestions(similar) { text, _, _ -> shapes.getValue(text) }
         // Without an image: the look-alikes.
-        assertEquals(listOf("か"), suggestions.suggest("い", null, Language.JAPANESE))
+        assertEquals(listOf("か"), suggestions.suggest("い", null, Language.JAPANESE).map { it.char })
         // With one: what looks like it first (here 十 read as 一), never what was read.
-        val list = suggestions.suggest("い", cross, Language.JAPANESE)
+        val list = suggestions.suggest("い", cross, Language.JAPANESE).map { it.char }
         assertEquals("え", list.first())
         assertTrue("い" !in list)
         assertEquals(4, list.size)

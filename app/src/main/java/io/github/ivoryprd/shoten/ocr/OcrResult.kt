@@ -188,6 +188,29 @@ class OcrResult(val blocks: List<OcrBlock>, val width: Int, val height: Int) {
         return ScanText(sb.toString(), positions, offsets.toIntArray(), at.coerceAtLeast(0))
     }
 
+    /**
+     * The text around the character at [position], which is at [ScanText.at] in it: up to [chars]
+     * characters before and after it, also on the lines it wraps from and to. With [words], it
+     * starts and ends with a word (see [scanText]).
+     */
+    fun textAround(position: CharPosition, chars: Int, words: Boolean = false): ScanText {
+        if (words) return scanText(position, chars, words = true)
+        var start = position
+        var before = 0
+        while (before < chars) {
+            start = if (start.char > 0) {
+                start.copy(char = start.char - 1)
+            } else {
+                val previous = predecessors[LineRef(start.block, start.line)] ?: break
+                CharPosition(previous.block, previous.line, lineAt(previous)?.chars?.lastIndex?.takeIf { it >= 0 } ?: break)
+            }
+            before++
+        }
+        val text = scanText(start, before + 1 + chars)
+        val index = text.positions.indexOf(position)
+        return if (index < 0) scanText(position, chars) else ScanText(text.text, text.positions, text.offsets, text.offsets[index])
+    }
+
     /** The start of the word that the character at [position] is in, which can be on the line before. */
     private fun wordStart(position: CharPosition): CharPosition {
         if (!isWord(charAt(position))) return position

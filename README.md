@@ -94,8 +94,9 @@ assistant API, which is what the gesture falls back to once Circle to Search is 
 - Tap a cross-reference inside a definition to look it up; back returns to the previous result.
 - If a character was read wrong, tap it in the text at the top of the card (or tap ✎): Shoten suggests
   what it may be, comparing the character on the screen with every common kana and kanji (or hanzi, or
-  Hangul syllable), and puts the ones that make a dictionary word first (末来 → 未来). ⌫ deletes a
-  stray character. The lookup, the highlight and *Copy all text* use the corrected text.
+  Hangul syllable). The ones that make a dictionary word with the text around them come first, common
+  words before rare ones (末来 → 未来, 高佼生 → 高校生), and are highlighted. ⌫ deletes a stray character.
+  The lookup, the highlight and *Copy all text* use the corrected text.
 - The chip at the top shows the language the screen is read in; tap it to pick 日本語, 中文 or 한국어
   yourself. In automatic mode Shoten finds it out from the text, among the languages you have
   dictionaries for.

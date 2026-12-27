@@ -35,6 +35,9 @@ class WordFrequencies(private val open: (String) -> InputStream) {
         }
     }
 
+    /** How common [word] is in Japanese or Chinese, 0 to 1, or null if it is rare. */
+    fun of(word: String, language: Language): Float? = table(language)[word]
+
     /** Each line has the words of one step in frequency, the commonest first (after a header that tells where they are from). */
     private fun table(language: Language): Map<String, Float> = tables.getOrPut(language) {
         val out = HashMap<String, Float>()
